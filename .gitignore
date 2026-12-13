@@ -1,0 +1,52 @@
+# Sistema y macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+
+# Artefactos pesados, ISOs, discos VM y vídeos maestros
+*.iso
+*.img
+*.vdi
+*.vmdk
+*.ova
+*.mov
+*.mp4
+*.mkv
+*.webm
+*.zip
+*.tar.gz
+*.tar.xz
+*.deb
+
+# Salidas de compilación e imágenes temporales de Plymouth
+out/
+node-os/live-build/.build/
+node-os/live-build/cache/
+node-os/live-build/chroot/
+node-os/live-build/binary/
+node-os/branding/plymouth/raw/
+
+# Java / Maven / IDEs
+backend/target/
+*.class
+*.jar
+*.war
+.idea/
+*.iml
+.vscode/
+
+# Web / Node
+node_modules/
+dist/
+
+# Secretos y certificados locales
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+secrets/
