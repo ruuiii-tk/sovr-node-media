@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NODE_OS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${NODE_OS_DIR}/.." && pwd)"
+WORK_DIR="${SCRIPT_DIR}/work"
+OUT_DIR="${REPO_ROOT}/out"
+ISO_NAME="SOVR-Node-OS-1.0-amd64.iso"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: build-iso.sh debe ejecutarse como root (usa: sudo ./build-iso.sh)." >&2
+  exit 1
+fi
+
+case "$SCRIPT_DIR" in
+  *" "*)
+    echo "ERROR: La ruta contiene espacios ($SCRIPT_DIR). Clona el repo en ~/sovr-node-media antes de compilar." >&2
+    exit 1
+    ;;
+esac
+
+command -v lb >/dev/null 2>&1 || { echo "ERROR: live-build (lb) no instalado." >&2; exit 1; }
+
+echo "=== [1/4] Preparando directorio limpio de compilación: ${WORK_DIR} ==="
+if [ -d "${WORK_DIR}/chroot/proc" ]; then
+  umount -lf "${WORK_DIR}/chroot/"{proc,sys,dev/pts,dev} 2>/dev/null || true
+fi
+rm -rf "${WORK_DIR}"
+mkdir -p "${WORK_DIR}" "${OUT_DIR}"
+cd "${WORK_DIR}"
+
+echo "=== [2/4] Configurando Debian 13 (trixie) minimal con live-build ==="
+lb config \
+  --distribution trixie \
+  --parent-distribution trixie \
+  --architectures amd64 \
+  --binary-image iso-hybrid \
+  --bootloaders "grub-pc,grub-efi" \
+  --apt-recommends false \
+  --debootstrap-options "--variant=minbase" \
+  --archive-areas "main contrib non-free-firmware" \
+  --parent-archive-areas "main contrib non-free-firmware" \
+  --firmware-chroot false \
+  --firmware-binary false \
+  --debian-installer none \
+  --memtest none \
+  --checksums sha256 \
+  --iso-application "SOVR Node OS 1.0" \
+  --iso-publisher "SOVR Systems" \
+  --iso-volume "SOVR_NODE_OS" \
+  --bootappend-live "boot=live components quiet splash loglevel=3 consoleblank=60 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
+
+echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, hardening y branding ==="
+mkdir -p \
+  config/package-lists \
+  config/hooks/live \
+  config/bootloaders/grub-pc \
+  config/includes.chroot/usr/local/bin \
+  config/includes.chroot/usr/local/sbin \
+  config/includes.chroot/etc/systemd/logind.conf.d \
+  config/includes.chroot/etc/sysctl.d \
+  config/includes.chroot/etc/modprobe.d \
+  config/includes.chroot/etc/nftables.d \
+  config/includes.chroot/etc/initramfs-tools \
+  config/includes.chroot/etc/cockpit \
+  config/includes.chroot/usr/share/cockpit/branding/default \
+  config/includes.chroot/usr/share/plymouth/themes/sovr-node \
+  config/includes.chroot/etc/systemd/system
+
+cp -a "${SCRIPT_DIR}/package-lists/"*.list.chroot config/package-lists/
+cp -a "${SCRIPT_DIR}/hooks/"*.hook.chroot config/hooks/live/
+chmod +x config/hooks/live/*.hook.chroot
+
+cp -a /usr/share/live/build/bootloaders/grub-pc/* config/bootloaders/grub-pc/
+cp -a "${SCRIPT_DIR}/grub/"*.cfg config/bootloaders/grub-pc/
+
+# CLI y guardian de batería
+install -m 0755 "${NODE_OS_DIR}/cli/sovr" config/includes.chroot/usr/local/bin/sovr
+install -m 0755 "${NODE_OS_DIR}/hardening/battery-guard/sovr-battery-guard.sh" config/includes.chroot/usr/local/sbin/sovr-battery-guard
+cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.service config/includes.chroot/etc/systemd/system/
+cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.timer config/includes.chroot/etc/systemd/system/
+
+# Hardening y tuning hardware bare metal
+cp -a "${NODE_OS_DIR}/hardening/logind.conf.d/sovr-server.conf" config/includes.chroot/etc/systemd/logind.conf.d/
+cp -a "${NODE_OS_DIR}/hardening/sysctl.d/90-sovr-rootless.conf" config/includes.chroot/etc/sysctl.d/
+cp -a "${NODE_OS_DIR}/hardening/modprobe.d/sovr-zfs.conf" config/includes.chroot/etc/modprobe.d/
+cp -a "${NODE_OS_DIR}/hardening/nftables/nftables.conf" config/includes.chroot/etc/nftables.conf
+
+# Branding OS y Cockpit
+cp -a "${NODE_OS_DIR}/branding/os/os-release" config/includes.chroot/etc/os-release
+cp -a "${NODE_OS_DIR}/branding/os/issue" config/includes.chroot/etc/issue
+cp -a "${NODE_OS_DIR}/branding/os/motd" config/includes.chroot/etc/motd
+cp -a "${NODE_OS_DIR}/branding/os/initramfs-modules" config/includes.chroot/etc/initramfs-tools/modules
+cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/cockpit/cockpit.conf
+cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" config/includes.chroot/usr/share/cockpit/branding/default/
+cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" config/includes.chroot/usr/share/cockpit/branding/default/
+
+# Tema Plymouth sovr-node + unidad systemd outro
+rsync -a --delete "${NODE_OS_DIR}/branding/plymouth/theme/" config/includes.chroot/usr/share/plymouth/themes/sovr-node/
+cp -a "${NODE_OS_DIR}/branding/plymouth/systemd/sovr-plymouth-outro.service" config/includes.chroot/etc/systemd/system/
+
+echo "=== [4/4] Compilando ISO con lb build ==="
+lb build 2>&1 | tee "${WORK_DIR}/build.log"
+
+BUILT_ISO="$(ls -1 "${WORK_DIR}/"*.iso 2>/dev/null | head -n 1 || true)"
+if [ -z "$BUILT_ISO" ] || [ ! -f "$BUILT_ISO" ]; then
+  echo "ERROR: No se generó ninguna ISO en ${WORK_DIR}. Revisa ${WORK_DIR}/build.log." >&2
+  exit 1
+fi
+
+mv -f "$BUILT_ISO" "${OUT_DIR}/${ISO_NAME}"
+(cd "${OUT_DIR}" && sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256")
+ls -lh "${OUT_DIR}/${ISO_NAME}"
+
+if mountpoint -q /media/sf_out 2>/dev/null; then
+  cp -f "${OUT_DIR}/${ISO_NAME}" "${OUT_DIR}/${ISO_NAME}.sha256" /media/sf_out/
+  echo "Copiada también a carpeta compartida /media/sf_out/"
+fi

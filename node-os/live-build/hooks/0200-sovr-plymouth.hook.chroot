@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+echo "[hook] Activando tema Plymouth sovr-node y regenerando initramfs..."
+
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme sovr-node
+fi
+
+mkdir -p /etc/plymouth
+cat > /etc/plymouth/plymouthd.conf <<'EOF'
+[Daemon]
+Theme=sovr-node
+ShowDelay=0
+DeviceTimeout=8
+EOF
+
+update-initramfs -u -k all

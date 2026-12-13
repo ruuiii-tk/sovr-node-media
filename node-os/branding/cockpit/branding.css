@@ -1,0 +1,47 @@
+/* Sovereign UI — Tema oscuro limpio para Cockpit */
+:root {
+  --sovr-bg: #101216;
+  --sovr-surface: #181C23;
+  --sovr-cobalt: #0066CC;
+  --sovr-cyan: #0284C7;
+}
+
+#brand {
+  display: inline-block;
+  width: 196px;
+  height: 36px;
+  background-image: url("logo.svg");
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: contain;
+  color: transparent !important;
+  font-size: 0 !important;
+}
+
+#brand::before {
+  content: none !important;
+}
+
+.login-pf-page {
+  background: var(--sovr-bg) !important;
+  background-image: none !important;
+}
+
+.login-pf-page .card-pf {
+  background: var(--sovr-surface) !important;
+  border: 1px solid #2A313D !important;
+  border-top: 3px solid var(--sovr-cobalt) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+}
+
+.login-pf-page .pf-v5-c-button.pf-m-primary,
+.login-pf-page .btn-primary {
+  background-color: var(--sovr-cobalt) !important;
+  border-color: var(--sovr-cobalt) !important;
+}
+
+.login-pf-page .pf-v5-c-button.pf-m-primary:hover,
+.login-pf-page .btn-primary:hover {
+  background-color: var(--sovr-cyan) !important;
+  border-color: var(--sovr-cyan) !important;
+}

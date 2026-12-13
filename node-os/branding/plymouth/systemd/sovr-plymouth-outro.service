@@ -1,0 +1,15 @@
+[Unit]
+Description=SOVR Node OS Plymouth Outro Animation
+DefaultDependencies=no
+ConditionPathExists=/run/plymouth/pid
+After=multi-user.target getty@tty1.service
+Before=plymouth-quit.service plymouth-quit-wait.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '/bin/plymouth message --text="__SOVR_OUTRO__" && sleep 1.35'
+RemainAfterExit=yes
+TimeoutStartSec=5
+
+[Install]
+WantedBy=multi-user.target

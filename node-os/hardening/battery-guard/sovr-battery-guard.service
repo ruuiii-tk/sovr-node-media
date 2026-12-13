@@ -1,0 +1,7 @@
+[Unit]
+Description=SOVR Node OS Battery UPS Guard
+ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sovr-battery-guard

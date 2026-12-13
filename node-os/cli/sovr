@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOVR_VERSION="1.0.0"
+MODULES_STATE_DIR="/var/lib/sovr/modules"
+
+log()  { printf '[sovr] %s\n' "$*"; }
+warn() { printf '[sovr] AVISO: %s\n' "$*" >&2; }
+err()  { printf '[sovr] ERROR: %s\n' "$*" >&2; exit 1; }
+
+require_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    err "Este subcomando requiere permisos de administrador (usa: sudo sovr $*)."
+  fi
+}
+
+cmd_status() {
+  local pretty kernel up mem_used mem_total ips zfs_state bat_info="Sin batería (AC)"
+  pretty=$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null || echo "SOVR Node OS")
+  kernel=$(uname -r)
+  up=$(uptime -p 2>/dev/null || uptime)
+  read -r mem_total mem_used < <(free -m | awk '/^Mem:/{print $2, $3}')
+  ips=$(ip -4 -o addr show scope global 2>/dev/null | awk '{printf "%s(%s) ", $2, $4}' || echo "sin IP")
+
+  if command -v zpool >/dev/null 2>&1 && zpool list -H zroot >/dev/null 2>&1; then
+    zfs_state=$(zpool list -H -o name,size,alloc,free,health zroot | awk '{printf "%s: %s usado / %s libre (%s)", $1, $3, $4, $5}')
+  elif [ -d /run/live ]; then
+    zfs_state="Modo Live ISO (sin pool zroot instalado aún)"
+  else
+    zfs_state="Sin pool zroot activo"
+  fi
+
+  local bat
+  for bat in /sys/class/power_supply/BAT*; do
+    if [ -d "$bat" ]; then
+      local cap st
+      cap=$(cat "$bat/capacity" 2>/dev/null || echo "?")
+      st=$(cat "$bat/status" 2>/dev/null || echo "?")
+      bat_info="${cap}% (${st})"
+      break
+    fi
+  done
+
+  printf '\n=== %s (v%s) ===\n' "$pretty" "$SOVR_VERSION"
+  printf '  Kernel     : %s\n' "$kernel"
+  printf '  Uptime     : %s\n' "$up"
+  printf '  Memoria    : %s MiB / %s MiB\n' "$mem_used" "$mem_total"
+  printf '  Red IPv4   : %s\n' "${ips:-sin enlace}"
+  printf '  ZFS        : %s\n' "$zfs_state"
+  printf '  SAI/Batería: %s\n' "$bat_info"
+  printf '  Servicios  :'
+  for svc in NetworkManager cockpit.socket nftables fail2ban apparmor; do
+    if systemctl is-active --quiet "$svc" 2>/dev/null; then
+      printf ' %s[OK]' "$svc"
+    else
+      printf ' %s[off]' "$svc"
+    fi
+  done
+  printf '\n'
+  if command -v podman >/dev/null 2>&1; then
+    printf '  Contenedores root/sistema: %s\n' "$(podman ps -q 2>/dev/null | wc -l | tr -d ' ')"
+  fi
+  printf '\n'
+}
+
+cmd_ab() {
+  local sub="${1:-status}"
+  case "$sub" in
+    status|list)
+      local root_src
+      root_src=$(findmnt -n -o SOURCE / 2>/dev/null || echo "desconocido")
+      printf 'Raíz actual: %s\n' "$root_src"
+      if command -v zfs >/dev/null 2>&1 && zfs list -H zroot/ROOT >/dev/null 2>&1; then
+        zfs list -H -o name,used,mountpoint,canmount -r zroot/ROOT
+      else
+        log "No hay entornos ZFS A/B desplegados (ejecutando desde Live ISO o raíz no-ZFS)."
+        log "Usa sovr-install (Fase 2) para inicializar zroot/ROOT/sovr-A y sovr-B con ZFSBootMenu."
+      fi
+      ;;
+    clone|activate|rollback)
+      err "Subcomando 'sovr ab $sub' disponible tras inicializar entornos A/B en Fase 2 (sovr-install)."
+      ;;
+    *)
+      err "Uso: sovr ab [status|list|clone|activate|rollback]"
+      ;;
+  esac
+}
+
+cmd_update() {
+  require_root update
+  local root_ds=""
+  root_ds=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+  if [[ "$root_ds" == zroot/ROOT/* ]] && command -v zfs >/dev/null 2>&1; then
+    local snap="${root_ds}@pre-update-$(date +%Y%m%d-%H%M)"
+    log "Creando snapshot ZFS de seguridad: $snap"
+    zfs snapshot "$snap"
+  else
+    warn "Raíz no es ZFS A/B ($root_ds); actualizando sin snapshot previo."
+  fi
+  apt-get update
+  apt-get upgrade -y
+  log "Actualización completada."
+}
+
+write_firefox_policies() {
+  mkdir -p /etc/firefox-esr/policies
+  local ca_block=""
+  if [ -f /etc/cockpit/ws-certs.d/0-self-signed.cert ]; then
+    ca_block=',
+    "Certificates": { "Install": ["/etc/cockpit/ws-certs.d/0-self-signed.cert"] }'
+  fi
+  cat > /etc/firefox-esr/policies/policies.json <<EOF
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DisableFirefoxAccounts": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "DontCheckDefaultBrowser": true,
+    "OfferToSaveLogins": false${ca_block}
+  }
+}
+EOF
+}
+
+mod_installed() {
+  local mod="$1"
+  case "$mod" in
+    ui)        dpkg -s cage firefox-esr >/dev/null 2>&1 ;;
+    tfg-media) dpkg -s wireguard-tools mesa-va-drivers >/dev/null 2>&1 ;;
+    cockpit)   systemctl is-enabled --quiet cockpit.socket 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_modules() {
+  local action="${1:-list}"
+  local mod="${2:-}"
+  case "$action" in
+    list)
+      for m in cockpit ui tfg-media; do
+        if mod_installed "$m"; then
+          printf '  [instalado]  %s\n' "$m"
+        else
+          printf '  [disponible] %s\n' "$m"
+        fi
+      done
+      ;;
+    install)
+      require_root modules install "$mod"
+      mkdir -p "$MODULES_STATE_DIR"
+      case "$mod" in
+        ui)
+          apt-get update
+          apt-get install -y --no-install-recommends cage firefox-esr seatd fonts-dejavu-core
+          systemctl enable --now seatd || true
+          write_firefox_policies
+          touch "${MODULES_STATE_DIR}/ui"
+          log "Módulo 'ui' instalado. Ejecuta: sovr ui"
+          ;;
+        tfg-media)
+          apt-get update
+          apt-get install -y --no-install-recommends wireguard-tools mesa-va-drivers vainfo
+          mkdir -p /etc/nftables.d
+          cat > /etc/nftables.d/20-tfg-media.nft <<'NFT'
+# Reglas de exposición mínima para SOVR Node Media (HTTPS + WireGuard)
+add rule inet sovr_filter input tcp dport 443 accept
+add rule inet sovr_filter input udp dport 51820 accept
+NFT
+          systemctl reload nftables 2>/dev/null || nft -f /etc/nftables.conf || true
+          touch "${MODULES_STATE_DIR}/tfg-media"
+          log "Módulo 'tfg-media' instalado (WireGuard + VA-API Vega 8 + reglas 443/51820)."
+          ;;
+        cockpit)
+          systemctl enable --now cockpit.socket
+          touch "${MODULES_STATE_DIR}/cockpit"
+          log "Cockpit activado en :9090."
+          ;;
+        *)
+          err "Módulo desconocido '$mod'. Disponibles: cockpit, ui, tfg-media"
+          ;;
+      esac
+      ;;
+    remove)
+      require_root modules remove "$mod"
+      case "$mod" in
+        ui)
+          apt-get purge -y cage firefox-esr || true
+          apt-get autoremove -y
+          rm -f "${MODULES_STATE_DIR}/ui" /etc/firefox-esr/policies/policies.json
+          ;;
+        tfg-media)
+          rm -f /etc/nftables.d/20-tfg-media.nft "${MODULES_STATE_DIR}/tfg-media"
+          systemctl reload nftables 2>/dev/null || nft -f /etc/nftables.conf || true
+          apt-get purge -y wireguard-tools mesa-va-drivers vainfo || true
+          apt-get autoremove -y
+          ;;
+        cockpit)
+          systemctl disable --now cockpit.socket
+          rm -f "${MODULES_STATE_DIR}/cockpit"
+          ;;
+        *)
+          err "Módulo desconocido '$mod'."
+          ;;
+      esac
+      ;;
+    *)
+      err "Uso: sovr modules <list|install|remove> [cockpit|ui|tfg-media]"
+      ;;
+  esac
+}
+
+cmd_ui() {
+  local target_url="${1:-https://127.0.0.1:9090}"
+  if ! command -v cage >/dev/null 2>&1 || ! command -v firefox-esr >/dev/null 2>&1; then
+    err "El módulo gráfico mínimo no está instalado. Instálalo con: sudo sovr modules install ui"
+  fi
+  export MOZ_ENABLE_WAYLAND=1
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  chmod 0700 "$XDG_RUNTIME_DIR"
+  if systemd-detect-virt --quiet 2>/dev/null; then
+    export WLR_RENDERER=pixman
+    export WLR_NO_HARDWARE_CURSORS=1
+  fi
+  exec cage -s -- firefox-esr --kiosk --private-window "$target_url"
+}
+
+cmd_doctor() {
+  printf '=== Diagnóstico SOVR Node OS ===\n'
+  if command -v zpool >/dev/null 2>&1 && zpool list -H zroot >/dev/null 2>&1; then
+    zpool status zroot
+  else
+    printf 'ZFS: sin pool zroot activo\n'
+  fi
+  printf '\n--- Servicios ---\n'
+  for s in NetworkManager cockpit.socket nftables fail2ban apparmor sovr-battery-guard.timer; do
+    printf '%-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
+  done
+  printf '\n--- Puertos escuchando ---\n'
+  ss -tulpn 2>/dev/null | head -n 20 || true
+  if [ "$(id -u)" -eq 0 ] && command -v nft >/dev/null 2>&1; then
+    printf '\n--- nftables ---\n'
+    nft list ruleset | head -n 30
+  fi
+}
+
+usage() {
+  cat <<EOF
+SOVR Node OS CLI v${SOVR_VERSION}
+
+Uso: sovr <subcomando> [argumentos]
+  status                    Estado global del nodo (ZFS, red, SAI/batería, servicios)
+  ab [status|list]          Entornos de arranque A/B (alias compatible: be)
+  update                    Actualización segura con snapshot ZFS previo
+  modules <list|install|remove> [mod]
+                            Módulos bajo demanda: cockpit, ui, tfg-media
+  ui [url]                  Arranca interfaz web kiosco (cage + firefox-esr)
+  doctor                    Comprobación rápida de salud, servicios y red
+  --version | --help        Muestra versión o esta ayuda
+EOF
+}
+
+case "${1:-help}" in
+  status)       shift; cmd_status "$@" ;;
+  ab|be)        shift; cmd_ab "$@" ;;
+  update)       shift; cmd_update "$@" ;;
+  modules)      shift; cmd_modules "$@" ;;
+  ui)           shift; cmd_ui "$@" ;;
+  doctor)       shift; cmd_doctor "$@" ;;
+  -v|--version) printf 'sovr %s\n' "$SOVR_VERSION" ;;
+  -h|--help|help) usage ;;
+  *)            usage; exit 1 ;;
+esac

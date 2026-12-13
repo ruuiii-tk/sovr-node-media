@@ -1,0 +1,124 @@
+// SOVR Node OS — Plymouth Script (50 Hz nativos)
+// Viewport dinámico para 720p / 1080p / 1440p / 4K / VM sobre negro puro.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+INTRO_COUNT = 163;
+OUTRO_COUNT = 65;
+MASTER_W = 1120;
+MASTER_H = 354;
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+
+target_w = Math.Int(screen_w * 0.29);
+if (target_w > MASTER_W) target_w = MASTER_W;
+if (target_w < 240) target_w = 240;
+target_h = Math.Int(target_w * MASTER_H / MASTER_W);
+
+logo_x = Math.Int((screen_w - target_w) / 2);
+logo_y = Math.Int(screen_h * 0.72) - Math.Int(target_h / 2);
+status_y = logo_y + target_h + Math.Int(screen_h * 0.032);
+
+fun load_scaled(rel_path) {
+  img = Image(rel_path);
+  if (target_w != MASTER_W) {
+    img = img.Scale(target_w, target_h);
+  }
+  return img;
+}
+
+for (i = 0; i < INTRO_COUNT; i++) {
+  intro_frames[i] = load_scaled("intro/intro-" + i + ".png");
+}
+for (i = 0; i < OUTRO_COUNT; i++) {
+  outro_frames[i] = load_scaled("outro/outro-" + i + ".png");
+}
+
+logo_sprite = Sprite();
+logo_sprite.SetPosition(logo_x, logo_y, 10);
+logo_sprite.SetImage(intro_frames[0]);
+
+status_sprite = Sprite();
+status_sprite.SetOpacity(0);
+
+phase = "intro";
+frame_idx = 0;
+outro_idx = 0;
+
+fun set_status_line(raw_text) {
+  if (phase == "outro") return;
+  if (!raw_text || raw_text == "") {
+    status_sprite.SetOpacity(0);
+    return;
+  }
+  clean = raw_text;
+  if (clean.Length() > 72) {
+    clean = clean.SubString(0, 69) + "...";
+  }
+  txt_img = Image.Text(clean, 0.72, 0.76, 0.82, 1.0, "Monospace 10");
+  txt_x = Math.Int((screen_w - txt_img.GetWidth()) / 2);
+  status_sprite.SetImage(txt_img);
+  status_sprite.SetPosition(txt_x, status_y, 20);
+  status_sprite.SetOpacity(1);
+}
+
+fun refresh_callback() {
+  if (phase == "intro") {
+    logo_sprite.SetImage(intro_frames[frame_idx]);
+    frame_idx++;
+    if (frame_idx >= INTRO_COUNT) {
+      phase = "hold";
+      logo_sprite.SetImage(intro_frames[INTRO_COUNT - 1]);
+    }
+  } else if (phase == "hold") {
+    logo_sprite.SetImage(intro_frames[INTRO_COUNT - 1]);
+  } else if (phase == "outro") {
+    status_sprite.SetOpacity(0);
+    if (outro_idx < OUTRO_COUNT) {
+      logo_sprite.SetImage(outro_frames[outro_idx]);
+      outro_idx++;
+    } else {
+      logo_sprite.SetOpacity(0);
+    }
+  }
+}
+
+fun status_callback(status) {
+  set_status_line(status);
+}
+
+fun message_callback(msg) {
+  if (msg == "__SOVR_OUTRO__") {
+    if (phase != "outro") {
+      phase = "outro";
+      outro_idx = 0;
+      status_sprite.SetOpacity(0);
+    }
+    return;
+  }
+  set_status_line(msg);
+}
+
+fun password_callback(prompt, bullets) {
+  dots = "";
+  for (i = 0; i < bullets; i++) {
+    dots = dots + "•";
+  }
+  set_status_line(prompt + " " + dots);
+}
+
+fun quit_callback() {
+  if (phase != "outro") {
+    phase = "outro";
+    outro_idx = 0;
+    status_sprite.SetOpacity(0);
+  }
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetUpdateStatusFunction(status_callback);
+Plymouth.SetMessageFunction(message_callback);
+Plymouth.SetDisplayPasswordFunction(password_callback);
+Plymouth.SetQuitFunction(quit_callback);

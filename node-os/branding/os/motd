@@ -1,0 +1,10 @@
+
+  SOVR Node OS 1.0 — Plataforma de servidor soberano bare metal
+  Base técnica: Debian 13 (trixie) · OpenZFS · Podman · Cockpit · Plymouth
+
+  Comandos rápidos:
+    sovr status         Estado del nodo, ZFS, SAI y servicios
+    sovr ab             Entornos de arranque A/B
+    sovr modules list   Módulos instalables bajo demanda (ui, tfg-media)
+    sovr doctor         Diagnóstico de firewall, servicios y almacenamiento
+

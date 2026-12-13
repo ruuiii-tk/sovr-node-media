@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+echo "[hook] Aplicando identidad SOVR Node OS y servicios base..."
+
+mkdir -p /usr/share/doc/sovr-node /etc/nftables.d /var/lib/sovr/modules
+if [ -f /usr/lib/os-release ] && [ ! -f /usr/share/doc/sovr-node/debian-base-os-release ]; then
+  cp -a /usr/lib/os-release /usr/share/doc/sovr-node/debian-base-os-release
+fi
+
+if [ -f /etc/os-release ] && [ ! -L /etc/os-release ]; then
+  cp -f /etc/os-release /usr/lib/os-release
+  ln -sf ../usr/lib/os-release /etc/os-release
+fi
+
+echo "sovr-node" > /etc/hostname
+if ! grep -q "sovr-node" /etc/hosts; then
+  printf '127.0.1.1\tsovr-node\n' >> /etc/hosts
+fi
+
+if [ -f /etc/locale.gen ]; then
+  sed -i 's/^# *es_ES\.UTF-8 UTF-8/es_ES.UTF-8 UTF-8/' /etc/locale.gen
+  sed -i 's/^# *en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+  locale-gen || true
+  printf 'LANG=es_ES.UTF-8\n' > /etc/default/locale
+fi
+
+rm -f /etc/update-motd.d/10-uname 2>/dev/null || true
+
+# Asegurar que los permisos de scripts locales son correctos
+chmod 0755 /usr/local/bin/sovr 2>/dev/null || true
+chmod 0755 /usr/local/sbin/sovr-battery-guard 2>/dev/null || true
+
+# Habilitar servicios del servidor
+systemctl enable NetworkManager.service || true
+systemctl enable ssh.service || true
+systemctl enable cockpit.socket || true
+systemctl enable nftables.service || true
+systemctl enable apparmor.service || true
+systemctl enable fail2ban.service || true
+systemctl enable sovr-battery-guard.timer || true
+systemctl enable sovr-plymouth-outro.service || true

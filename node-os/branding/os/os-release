@@ -1,0 +1,11 @@
+PRETTY_NAME="SOVR Node OS 1.0 (Trixie Base)"
+NAME="SOVR Node OS"
+VERSION_ID="1.0"
+VERSION="1.0 (Sovereign)"
+VERSION_CODENAME=trixie
+ID=sovr-node
+ID_LIKE=debian
+ANSI_COLOR="38;2;2;132;199"
+HOME_URL="https://github.com/ruuiii-tk/sovr-node-media"
+SUPPORT_URL="https://github.com/ruuiii-tk/sovr-node-media"
+BUG_REPORT_URL="https://github.com/ruuiii-tk/sovr-node-media/issues"
