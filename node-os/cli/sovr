@@ -196,12 +196,56 @@ cmd_update() {
   log "Actualización completada."
 }
 
+ensure_cockpit_local_ca() {
+  command -v openssl >/dev/null 2>&1 || return 0
+  local pki_dir="/etc/sovr/pki"
+  local ca_key="${pki_dir}/sovr-local-ca.key"
+  local ca_crt="${pki_dir}/sovr-local-ca.crt"
+  local ws_cert="/etc/cockpit/ws-certs.d/50-sovr-local.cert"
+  local host_name
+  host_name=$(hostname 2>/dev/null || echo "sovr-node")
+
+  mkdir -p "$pki_dir" /etc/cockpit/ws-certs.d
+  chmod 0700 "$pki_dir"
+
+  if [ ! -f "$ca_key" ] || [ ! -f "$ca_crt" ]; then
+    openssl genrsa -out "$ca_key" 2048 2>/dev/null
+    chmod 0600 "$ca_key"
+    openssl req -x509 -new -nodes -key "$ca_key" -sha256 -days 3650 \
+      -subj "/CN=SOVR Node Local CA" \
+      -addext "basicConstraints=critical,CA:TRUE" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -out "$ca_crt" 2>/dev/null
+  fi
+
+  local tmp_dir
+  tmp_dir=$(mktemp -d)
+  openssl genrsa -out "${tmp_dir}/srv.key" 2048 2>/dev/null
+  openssl req -new -key "${tmp_dir}/srv.key" -subj "/CN=${host_name}" \
+    -addext "subjectAltName=DNS:localhost,DNS:${host_name},IP:127.0.0.1" \
+    -out "${tmp_dir}/srv.csr" 2>/dev/null
+  cat > "${tmp_dir}/ext.cnf" <<EXT
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,DNS:${host_name},IP:127.0.0.1
+EXT
+  openssl x509 -req -in "${tmp_dir}/srv.csr" -CA "$ca_crt" -CAkey "$ca_key" -CAcreateserial \
+    -out "${tmp_dir}/srv.crt" -days 825 -sha256 -extfile "${tmp_dir}/ext.cnf" 2>/dev/null
+
+  cat "${tmp_dir}/srv.crt" "$ca_crt" "${tmp_dir}/srv.key" > "$ws_cert"
+  chmod 0640 "$ws_cert"
+  chgrp cockpit-ws "$ws_cert" 2>/dev/null || true
+  rm -rf "$tmp_dir" "${pki_dir}/sovr-local-ca.srl"
+  systemctl try-restart cockpit.service 2>/dev/null || true
+}
+
 write_firefox_policies() {
   mkdir -p /etc/firefox-esr/policies
   local ca_block=""
-  if [ -f /etc/cockpit/ws-certs.d/0-self-signed.cert ]; then
+  if [ -f /etc/sovr/pki/sovr-local-ca.crt ]; then
     ca_block=',
-    "Certificates": { "Install": ["/etc/cockpit/ws-certs.d/0-self-signed.cert"] }'
+    "Certificates": { "Install": ["/etc/sovr/pki/sovr-local-ca.crt"] }'
   fi
   cat > /etc/firefox-esr/policies/policies.json <<EOF
 {
@@ -250,7 +294,7 @@ cmd_modules() {
           apt-get update
           apt-get install -y --no-install-recommends cage firefox-esr fonts-dejavu-core libgl1-mesa-dri
           systemctl start cockpit.socket || true
-          command -v remotectl >/dev/null 2>&1 && remotectl certificate --ensure || true
+          ensure_cockpit_local_ca
           write_firefox_policies
           touch "${MODULES_STATE_DIR}/ui"
           log "Módulo 'ui' instalado. Ejecuta: sovr ui"
@@ -325,9 +369,10 @@ cmd_ui() {
   if systemd-detect-virt --quiet 2>/dev/null; then
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
-    export LIBGL_ALWAYS_SOFTWARE=1
     cat > "${prof}/user.js" <<'JS'
 user_pref("gfx.webrender.software", true);
+user_pref("gfx.webrender.software.opengl", false);
+user_pref("widget.dmabuf.force-enabled", false);
 user_pref("layers.acceleration.disabled", true);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
