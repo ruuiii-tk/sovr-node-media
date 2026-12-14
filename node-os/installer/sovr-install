@@ -202,6 +202,8 @@ zfs create -o mountpoint=none -o canmount=off \
   -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=300" \
   zroot/ROOT
 zfs create -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A
+zpool set bootfs=zroot/ROOT/sovr-A zroot
+zfs mount zroot/ROOT/sovr-A
 
 zfs create -o mountpoint=none -o canmount=off zroot/DATA
 zfs create -o mountpoint=/home zroot/DATA/home
@@ -209,11 +211,6 @@ zfs create -o mountpoint=/var/lib/containers zroot/DATA/containers
 zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput zroot/DATA/mysql
 zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 zroot/DATA/media
 zfs create -o mountpoint=/var/backups/sovr zroot/DATA/backups
-
-zpool set bootfs=zroot/ROOT/sovr-A zroot
-
-zfs mount zroot/ROOT/sovr-A
-mkdir -p "${TARGET}/home" "${TARGET}/var/lib/containers" "${TARGET}/var/lib/sovr/mysql" "${TARGET}/srv/sovr/media" "${TARGET}/var/backups/sovr"
 zfs mount -a
 
 step_msg "[4/7] Clonando sistema base desde Live squashfs..."
