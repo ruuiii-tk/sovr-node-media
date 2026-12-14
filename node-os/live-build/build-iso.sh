@@ -80,6 +80,7 @@ mkdir -p \
   config/includes.chroot/etc/initramfs-tools/scripts/init-top \
   config/includes.chroot/etc/cockpit \
   config/includes.chroot/usr/share/cockpit/branding/default \
+  config/includes.chroot/usr/share/cockpit/branding/sovr-node \
   config/includes.chroot/usr/share/plymouth/themes/sovr-node \
   config/includes.chroot/etc/systemd/system
 
@@ -114,8 +115,11 @@ cp -a "${NODE_OS_DIR}/branding/os/issue" config/includes.chroot/etc/issue
 cp -a "${NODE_OS_DIR}/branding/os/motd" config/includes.chroot/etc/motd
 cp -a "${NODE_OS_DIR}/branding/os/initramfs-modules" config/includes.chroot/etc/initramfs-tools/modules
 cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/cockpit/cockpit.conf
-cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" config/includes.chroot/usr/share/cockpit/branding/default/
-cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" config/includes.chroot/usr/share/cockpit/branding/default/
+for bdir in default sovr-node; do
+  cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+done
 
 # Tema Plymouth sovr-node + extractor UEFI BGRT + unidad systemd outro
 rsync -a --delete "${NODE_OS_DIR}/branding/plymouth/theme/" config/includes.chroot/usr/share/plymouth/themes/sovr-node/

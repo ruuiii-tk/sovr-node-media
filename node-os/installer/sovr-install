@@ -283,6 +283,7 @@ fi
 printf '%s:%s\n' "${ADMIN_USER}" "\${SOVR_ADMIN_PASS}" | chpasswd
 passwd -l root
 
+ssh-keygen -A || true
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
 update-initramfs -u -k all
 EOF
