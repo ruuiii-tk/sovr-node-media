@@ -182,6 +182,7 @@ cmd_ab() {
 
 cmd_update() {
   require_root update
+  export DEBIAN_FRONTEND=noninteractive
   local root_ds=""
   root_ds=$(findmnt -n -o SOURCE / 2>/dev/null || true)
   if [[ "$root_ds" == zroot/ROOT/* ]] && command -v zfs >/dev/null 2>&1; then
@@ -319,7 +320,7 @@ install_vbox_guest_additions() {
     err "VBoxLinuxAdditions.run no encontrado en el medio."
   }
 
-  sh "${mnt_dir}/VBoxLinuxAdditions.run" --nox11 || rc=$?
+  sh "${mnt_dir}/VBoxLinuxAdditions.run" </dev/null || rc=$?
   umount "$mnt_dir" 2>/dev/null || true
   rm -f "${iso_path:-}"
   rmdir "$mnt_dir" 2>/dev/null || true
@@ -330,7 +331,24 @@ install_vbox_guest_additions() {
   if ! command -v VBoxService >/dev/null 2>&1 && [ ! -x /usr/sbin/VBoxService ] && ! ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1; then
     err "No se encontró VBoxService tras instalar Guest Additions."
   fi
+  cat > /etc/systemd/system/sovr-vbox-drm.service <<'UNIT'
+[Unit]
+Description=SOVR VirtualBox DRM Auto-Resize Client
+ConditionPathExists=/dev/vboxguest
+After=vboxadd-service.service systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'for b in /usr/bin/VBoxDRMClient /opt/VBoxGuestAdditions-*/bin/VBoxDRMClient; do [ -x "$b" ] && exec "$b"; done; exec /usr/bin/VBoxClient --vmsvga -f'
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload 2>/dev/null || true
   systemctl enable --now vboxadd-service.service 2>/dev/null || systemctl enable vboxadd-service.service 2>/dev/null || true
+  systemctl enable --now sovr-vbox-drm.service 2>/dev/null || systemctl enable sovr-vbox-drm.service 2>/dev/null || true
 }
 
 mod_installed() {
@@ -361,11 +379,12 @@ cmd_modules() {
       ;;
     install)
       require_root modules install "$mod"
+      export DEBIAN_FRONTEND=noninteractive
       mkdir -p "$MODULES_STATE_DIR"
       case "$mod" in
         ui)
           apt-get update
-          apt-get install -y --no-install-recommends cage firefox-esr fonts-dejavu-core libgl1-mesa-dri
+          apt-get install -y --no-install-recommends cage firefox-esr fonts-dejavu-core libgl1-mesa-dri wlr-randr
           systemctl start cockpit.socket || true
           ensure_cockpit_local_ca
           write_firefox_policies
@@ -422,6 +441,9 @@ NFT
           rm -f "${MODULES_STATE_DIR}/cockpit"
           ;;
         vbox-guest)
+          systemctl disable --now sovr-vbox-drm.service 2>/dev/null || true
+          rm -f /etc/systemd/system/sovr-vbox-drm.service
+          systemctl daemon-reload 2>/dev/null || true
           for uninst in /opt/VBoxGuestAdditions-*/uninstall.sh; do
             [ -x "$uninst" ] && sh "$uninst" || true
           done

@@ -188,6 +188,28 @@ def validate_dns_list(val: str) -> str | None:
     return None
 
 
+def read_log_tail(path: str = "/var/log/sovr-install.log", max_lines: int = 6) -> list[str]:
+    """Lee las últimas líneas limpias del registro, normalizando retornos de carro."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 6144))
+            raw = fh.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return []
+    cleaned: list[str] = []
+    for raw_line in raw.split("\n"):
+        if "\r" in raw_line:
+            segs = [s.rstrip() for s in raw_line.split("\r") if s.strip()]
+            line = segs[-1] if segs else ""
+        else:
+            line = raw_line.rstrip()
+        if line.strip():
+            cleaned.append(line)
+    return cleaned[-max_lines:]
+
+
 def parse_step_line(line: str) -> tuple[int, int, int, str] | None:
     """Extrae marcadores @@STEP idx/total pct msg@@ emitidos por sovr-install --apply."""
     m = re.match(r"^@@STEP\s+(\d+)/(\d+)\s+(\d+)\s+(.+?)@@$", line.strip())
@@ -267,8 +289,8 @@ def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: 
 
     content_top = 2
     content_h = max(10, h - 4)
-    if w >= 90:
-        side_w = 27
+    if w >= 92:
+        side_w = 29
         for row in range(1, h - 1):
             safe_add(stdscr, row, side_w, "│", curses.color_pair(Colors.ACCENT) | curses.A_DIM)
         safe_add(stdscr, 2, 2, "PROGRESO", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
@@ -282,7 +304,7 @@ def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: 
                 mark, attr = "●", curses.color_pair(Colors.SIDEBAR_CURR) | curses.A_BOLD
             else:
                 mark, attr = "○", curses.color_pair(Colors.SIDEBAR_PEND) | curses.A_DIM
-            safe_add(stdscr, y, 2, f"{mark} {label[:side_w - 5]}", attr)
+            safe_add(stdscr, y, 2, f"{mark} {label[:side_w - 4]}", attr)
             if idx == active_step:
                 safe_add(stdscr, y + 1, 4, sub[:side_w - 6], curses.color_pair(Colors.SIDEBAR_CURR))
                 y += 3
@@ -787,8 +809,10 @@ class InstallerApp:
 
         os.set_blocking(proc.stdout.fileno(), False)
         while True:
-            chunk = proc.stdout.readline() if proc.stdout else ""
-            if chunk:
+            while proc.stdout:
+                chunk = proc.stdout.readline()
+                if not chunk:
+                    break
                 line = chunk.rstrip("\r\n")
                 parsed = parse_step_line(line)
                 if parsed:
@@ -796,7 +820,10 @@ class InstallerApp:
                 elif line:
                     log_lines.append(line)
                     log_lines = log_lines[-6:]
-                continue
+
+            tail_lines = read_log_tail("/var/log/sovr-install.log", 6)
+            if tail_lines:
+                log_lines = tail_lines
 
             top, left, _, width = draw_chrome(self.stdscr, 7, self.hw_badge, "Instalación en curso — no apagues ni desconectes el equipo")
             y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.0", status_txt)
@@ -835,6 +862,9 @@ class InstallerApp:
                     elif extra.strip():
                         log_lines.append(extra.strip())
                         log_lines = log_lines[-6:]
+                final_tail = read_log_tail("/var/log/sovr-install.log", 6)
+                if final_tail:
+                    log_lines = final_tail
                 break
             time.sleep(0.08)
 
@@ -901,6 +931,19 @@ def run_self_test() -> None:
     assert validate_dns_list("1.1.1.1 8.8.8.8") is None
     assert validate_dns_list("bad-dns") is not None
     assert parse_step_line("@@STEP 4/8 50 Clonando squashfs...@@") == (4, 8, 50, "Clonando squashfs...")
+
+    fd_log, tmp_log = tempfile.mkstemp(prefix="sovr-log-test-")
+    try:
+        with os.fdopen(fd_log, "w", encoding="utf-8") as fh:
+            fh.write("linea1\nprogreso 10%\rprogreso 50%\rprogreso 100%\n\nlinea3\nlinea4\nlinea5\nlinea6\nlinea7\nlinea8\n")
+        tail = read_log_tail(tmp_log, max_lines=6)
+        assert len(tail) == 6 and tail[0] == "linea3" and tail[-1] == "linea8", tail
+        with open(tmp_log, "w", encoding="utf-8") as fh:
+            fh.write("a 1%\rb 99%\n")
+        assert read_log_tail(tmp_log, max_lines=6) == ["b 99%"]
+    finally:
+        if os.path.exists(tmp_log):
+            os.remove(tmp_log)
     print("SELF_TEST_OK")
 
 

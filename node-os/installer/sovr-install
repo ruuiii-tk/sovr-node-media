@@ -19,8 +19,32 @@ emit_step() {
   printf '\n==> [%s/8] %s\n' "$idx" "$desc" >> "$LOG_FILE"
 }
 
+restore_chroot_env() {
+  rm -f "${TARGET}/usr/sbin/policy-rc.d" 2>/dev/null || true
+  if [ -L "${TARGET}/etc/resolv.conf.sovr-bak" ] || [ -f "${TARGET}/etc/resolv.conf.sovr-bak" ]; then
+    mv -f "${TARGET}/etc/resolv.conf.sovr-bak" "${TARGET}/etc/resolv.conf" 2>/dev/null || true
+  fi
+}
+
+prepare_chroot_env() {
+  mkdir -p "${TARGET}/usr/sbin" "${TARGET}/etc"
+  cat > "${TARGET}/usr/sbin/policy-rc.d" <<'EOF'
+#!/bin/sh
+exit 101
+EOF
+  chmod 0755 "${TARGET}/usr/sbin/policy-rc.d"
+  if [ -e /etc/resolv.conf ] && [ -s /etc/resolv.conf ]; then
+    if [ -L "${TARGET}/etc/resolv.conf" ] || [ -f "${TARGET}/etc/resolv.conf" ]; then
+      mv -f "${TARGET}/etc/resolv.conf" "${TARGET}/etc/resolv.conf.sovr-bak" 2>/dev/null || true
+    fi
+    cp -L /etc/resolv.conf "${TARGET}/etc/resolv.conf" 2>/dev/null || true
+    chmod 0644 "${TARGET}/etc/resolv.conf" 2>/dev/null || true
+  fi
+}
+
 cleanup_mounts() {
   set +e
+  restore_chroot_env
   for mp in "${TARGET}/mnt/vboxga" "/mnt/sovr-vboxga" "${TARGET}/run" "${TARGET}/sys" "${TARGET}/proc" "${TARGET}/dev/pts" "${TARGET}/dev" "${TARGET}/boot/efi"; do
     mountpoint -q "$mp" && umount -lf "$mp" >/dev/null 2>&1
   done
@@ -98,11 +122,27 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends bzip2 tar perl dkms linux-headers-amd64 build-essential
 rc=0
-sh /mnt/vboxga/VBoxLinuxAdditions.run --nox11 || rc=$?
+sh /mnt/vboxga/VBoxLinuxAdditions.run </dev/null || rc=$?
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
   exit "$rc"
 fi
+cat > /etc/systemd/system/sovr-vbox-drm.service <<'UNIT'
+[Unit]
+Description=SOVR VirtualBox DRM Auto-Resize Client
+ConditionPathExists=/dev/vboxguest
+After=vboxadd-service.service systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'for b in /usr/bin/VBoxDRMClient /opt/VBoxGuestAdditions-*/bin/VBoxDRMClient; do [ -x "$b" ] && exec "$b"; done; exec /usr/bin/VBoxClient --vmsvga -f'
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl enable vboxadd-service.service 2>/dev/null || true
+systemctl enable sovr-vbox-drm.service 2>/dev/null || true
 mkdir -p /var/lib/sovr/modules
 touch /var/lib/sovr/modules/vbox-guest
 EOF
@@ -223,6 +263,7 @@ PY
   mount -t proc proc "${TARGET}/proc"
   mount -t sysfs sysfs "${TARGET}/sys"
   mount -t tmpfs tmpfs "${TARGET}/run"
+  prepare_chroot_env
 
   emit_step 5 68 "Configurando sistema, red, banners y usuario '${ADMIN_USER}'..."
   zgenhostid -f -o "${TARGET}/etc/hostid"
@@ -325,11 +366,13 @@ EOF
     install_vbox_guest_from_live
   fi
   if [ "$INSTALL_UI" = "true" ]; then
-    if ! chroot "$TARGET" /usr/local/bin/sovr modules install ui >>"$LOG_FILE" 2>&1; then
-      echo "AVISO: No se pudo instalar 'ui' (posible falta de red); ejecuta luego 'sudo sovr modules install ui'." | tee -a "$LOG_FILE"
+    if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" /usr/local/bin/sovr modules install ui >>"$LOG_FILE" 2>&1; then
+      last_err=$(tail -n 3 "$LOG_FILE" 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' || true)
+      echo "AVISO: No se pudo instalar 'ui' (${last_err:-sin detalles}); ejecuta luego 'sudo sovr modules install ui'." | tee -a "$LOG_FILE"
     fi
   fi
   chroot "$TARGET" update-initramfs -u -k all >>"$LOG_FILE" 2>&1
+  restore_chroot_env
 
   emit_step 7 92 "Instalando ZFSBootMenu UEFI (doble ruta + fallback)..."
   mkdir -p "${TARGET}/boot/efi/EFI/SOVR" "${TARGET}/boot/efi/EFI/BOOT"
