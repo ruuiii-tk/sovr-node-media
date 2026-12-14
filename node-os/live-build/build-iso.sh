@@ -6,6 +6,9 @@ NODE_OS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${NODE_OS_DIR}/.." && pwd)"
 WORK_DIR="${SCRIPT_DIR}/work"
 OUT_DIR="${REPO_ROOT}/out"
+ZBM_CACHE_DIR="${SCRIPT_DIR}/.zbm-cache"
+ZBM_EFI="${ZBM_CACHE_DIR}/zfsbootmenu.efi"
+ZBM_URL="https://github.com/zbm-dev/zfsbootmenu/releases/download/v3.1.0/zfsbootmenu-release-x86_64-v3.1.0-linux6.12.EFI"
 ISO_NAME="SOVR-Node-OS-1.0-amd64.iso"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -57,16 +60,18 @@ lb config \
   --iso-application "SOVR Node OS 1.0" \
   --iso-publisher "SOVR Systems" \
   --iso-volume "SOVR_NODE_OS" \
-  --bootappend-live "boot=live components quiet splash loglevel=3 consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
+  --bootappend-live "boot=live components quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
 
-echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, hardening y branding ==="
+echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, instalador, hardening y branding ==="
 mkdir -p \
+  "${ZBM_CACHE_DIR}" \
   config/package-lists \
   config/hooks/live \
   config/bootloaders/grub-pc \
   config/includes.chroot/usr/local/bin \
   config/includes.chroot/usr/local/sbin \
   config/includes.chroot/usr/local/src \
+  config/includes.chroot/usr/share/sovr-node \
   config/includes.chroot/etc/systemd/logind.conf.d \
   config/includes.chroot/etc/sysctl.d \
   config/includes.chroot/etc/modprobe.d \
@@ -85,8 +90,14 @@ chmod +x config/hooks/live/*.hook.chroot
 cp -a /usr/share/live/build/bootloaders/grub-pc/* config/bootloaders/grub-pc/
 cp -a "${SCRIPT_DIR}/grub/"*.cfg config/bootloaders/grub-pc/
 
-# CLI y guardian de batería
+# CLI, instalador offline, ZFSBootMenu UEFI y guardián de batería
 install -m 0755 "${NODE_OS_DIR}/cli/sovr" config/includes.chroot/usr/local/bin/sovr
+install -m 0755 "${NODE_OS_DIR}/installer/sovr-install" config/includes.chroot/usr/local/sbin/sovr-install
+if [ ! -s "${ZBM_EFI}" ]; then
+  echo "Descargando ZFSBootMenu v3.1.0 (linux 6.12)..."
+  curl -fL --retry 3 -o "${ZBM_EFI}" "${ZBM_URL}"
+fi
+install -m 0644 "${ZBM_EFI}" config/includes.chroot/usr/share/sovr-node/zfsbootmenu.efi
 install -m 0755 "${NODE_OS_DIR}/hardening/battery-guard/sovr-battery-guard.sh" config/includes.chroot/usr/local/sbin/sovr-battery-guard
 cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.service config/includes.chroot/etc/systemd/system/
 cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.timer config/includes.chroot/etc/systemd/system/

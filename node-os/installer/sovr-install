@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE="/var/log/sovr-install.log"
+TARGET="/mnt/sovr-target"
+SQUASHFS="/run/live/medium/live/filesystem.squashfs"
+ZBM_SRC="/usr/share/sovr-node/zfsbootmenu.efi"
+WT_TITLE="SOVR Node OS 1.0 — Instalador Bare Metal"
+
+die() {
+  local msg="$*"
+  echo "[sovr-install] ERROR: $msg" | tee -a "$LOG_FILE" >&2
+  whiptail --title "$WT_TITLE" --msgbox "Error durante la instalación:\n\n${msg}\n\nConsulta el registro en: ${LOG_FILE}" 14 70 2>/dev/null || true
+  exit 1
+}
+
+cleanup_mounts() {
+  set +e
+  for mp in "${TARGET}/run" "${TARGET}/sys" "${TARGET}/proc" "${TARGET}/dev/pts" "${TARGET}/dev" "${TARGET}/boot/efi"; do
+    mountpoint -q "$mp" && umount -lf "$mp" >/dev/null 2>&1
+  done
+  command -v zfs >/dev/null 2>&1 && zfs unmount -a >/dev/null 2>&1
+  command -v zpool >/dev/null 2>&1 && zpool list -H zroot >/dev/null 2>&1 && zpool export zroot >/dev/null 2>&1
+}
+
+part_dev() {
+  local disk="$1" num="$2"
+  if [[ "$disk" =~ [0-9]$ ]]; then
+    printf '%sp%s' "$disk" "$num"
+  else
+    printf '%s%s' "$disk" "$num"
+  fi
+}
+
+stable_part_path() {
+  local part="$1" pu
+  pu=$(blkid -s PARTUUID -o value "$part" 2>/dev/null || true)
+  if [ -n "$pu" ] && [ -e "/dev/disk/by-partuuid/${pu}" ]; then
+    printf '/dev/disk/by-partuuid/%s' "$pu"
+  else
+    printf '%s' "$part"
+  fi
+}
+
+step_msg() {
+  printf '\n==> %s\n' "$*" | tee -a "$LOG_FILE"
+}
+
+[ "$(id -u)" -eq 0 ] || die "Debes ejecutar el instalador como root (sudo sovr install)."
+[ -d /sys/firmware/efi ] || die "El equipo no arrancó en modo UEFI. Activa UEFI en BIOS/VirtualBox antes de instalar."
+[ -f "$SQUASHFS" ] || die "No se encontró ${SQUASHFS}. Ejecuta este instalador desde la Live ISO oficial."
+[ -f "$ZBM_SRC" ] || die "Falta ${ZBM_SRC} en la imagen Live."
+
+for bin in whiptail sgdisk wipefs partprobe mkfs.vfat unsquashfs zpool zfs zgenhostid efibootmgr blkid; do
+  command -v "$bin" >/dev/null 2>&1 || die "Falta la herramienta requerida '${bin}'."
+done
+
+: > "$LOG_FILE"
+
+# 1. Pacta Clara y Licencias
+if ! whiptail --title "$WT_TITLE" --yes-button "Aceptar y continuar" --no-button "Cancelar" --yesno \
+"SOVR Node OS 1.0 — Pacta Clara y Licencias de Software Libre\n\n\
+• Soberanía local: sin telemetría, sin cuentas en la nube ni rastreadores.\n\
+• Arquitectura A/B OpenZFS: zroot/ROOT/sovr-A y sovr-B separados de zroot/DATA.\n\
+• Software libre incluido con atribución transparente:\n\
+  Debian 13 (trixie) · OpenZFS (CDDL) · ZFSBootMenu (MIT)\n\
+  Podman (Apache 2.0) · Cockpit (LGPL 2.1) · Plymouth (GPLv2)\n\n\
+Este software se entrega «tal cual», sin garantías implícitas. El proceso\n\
+formateará por completo los discos que selecciones a continuación.\n\n\
+¿Aceptas estos términos y deseas continuar?" 20 76; then
+  exit 0
+fi
+
+# 2. Idioma, teclado y zona horaria
+SYS_LOCALE=$(whiptail --title "$WT_TITLE" --menu "Selecciona el idioma del sistema:" 13 64 2 \
+  "es_ES.UTF-8" "Español (España)" \
+  "en_US.UTF-8" "English (United States)" 3>&1 1>&2 2>&3) || exit 0
+
+KEYMAP=$(whiptail --title "$WT_TITLE" --menu "Selecciona la distribución de teclado:" 13 64 2 \
+  "es" "Español (ES)" \
+  "us" "Inglés (US)" 3>&1 1>&2 2>&3) || exit 0
+
+TIMEZONE=$(whiptail --title "$WT_TITLE" --menu "Selecciona la zona horaria:" 14 64 3 \
+  "Europe/Madrid" "Europa / Madrid (CET/CEST)" \
+  "Atlantic/Canary" "Canarias (WET/WEST)" \
+  "UTC" "Tiempo Universal Coordinado (UTC)" 3>&1 1>&2 2>&3) || exit 0
+
+# 3. Detección de discos físicos excluyendo el medio Live
+LIVE_SRC=$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null || true)
+LIVE_PARENT=""
+if [ -n "$LIVE_SRC" ] && [[ "$LIVE_SRC" == /dev/* ]]; then
+  LIVE_PARENT=$(lsblk -no PKNAME "$LIVE_SRC" 2>/dev/null | head -n 1 || true)
+  [ -n "$LIVE_PARENT" ] && LIVE_PARENT="/dev/${LIVE_PARENT}"
+fi
+
+DISK_MENU=()
+while IFS='|' read -r dname dsize dmodel dtran; do
+  [ -n "$dname" ] || continue
+  [ "$dname" = "$LIVE_PARENT" ] && continue
+  label="${dsize} · ${dmodel:-Disco} (${dtran:-local})"
+  DISK_MENU+=("$dname" "$label")
+done < <(lsblk -d -n -p -o NAME,SIZE,MODEL,TRAN,TYPE | awk '$NF=="disk" && $1 !~ /(loop|sr|ram|zram)/ {printf "%s|%s|%s|%s\n", $1, $2, $3, $4}')
+
+[ "${#DISK_MENU[@]}" -ge 2 ] || die "No se detectaron discos de destino disponibles (excluyendo el medio de arranque)."
+
+TOPOLOGY=$(whiptail --title "$WT_TITLE" --menu "Topología de almacenamiento OpenZFS:" 14 70 2 \
+  "single" "1 disco (Acer A515-43 120 GB / VM estándar)" \
+  "mirror" "2 discos en Mirror RAID-1 (redundancia frente a fallo físico)" 3>&1 1>&2 2>&3) || exit 0
+
+DISK1=$(whiptail --title "$WT_TITLE" --menu "Selecciona el DISCO PRINCIPAL (se borrará entero):" 16 74 6 "${DISK_MENU[@]}" 3>&1 1>&2 2>&3) || exit 0
+TARGET_DISKS=("$DISK1")
+
+if [ "$TOPOLOGY" = "mirror" ]; then
+  DISK2_MENU=()
+  for ((i=0; i<${#DISK_MENU[@]}; i+=2)); do
+    [ "${DISK_MENU[i]}" = "$DISK1" ] && continue
+    DISK2_MENU+=("${DISK_MENU[i]}" "${DISK_MENU[i+1]}")
+  done
+  [ "${#DISK2_MENU[@]}" -ge 2 ] || die "Elegiste Mirror ZFS pero solo hay 1 disco disponible."
+  DISK2=$(whiptail --title "$WT_TITLE" --menu "Selecciona el SEGUNDO DISCO del Mirror (se borrará entero):" 16 74 6 "${DISK2_MENU[@]}" 3>&1 1>&2 2>&3) || exit 0
+  TARGET_DISKS+=("$DISK2")
+fi
+
+# 4. Identidad del nodo y usuario administrador
+while true; do
+  NODE_HOST=$(whiptail --title "$WT_TITLE" --inputbox "Nombre del servidor (hostname):" 10 60 "sovr-node" 3>&1 1>&2 2>&3) || exit 0
+  [[ "$NODE_HOST" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] && break
+  whiptail --title "$WT_TITLE" --msgbox "Hostname inválido. Usa solo minúsculas, números y guiones." 8 60
+done
+
+while true; do
+  ADMIN_USER=$(whiptail --title "$WT_TITLE" --inputbox "Usuario administrador (sudo):" 10 60 "sovr" 3>&1 1>&2 2>&3) || exit 0
+  [[ "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$ADMIN_USER" != "root" ] && break
+  whiptail --title "$WT_TITLE" --msgbox "Usuario inválido. Usa minúsculas/números y no utilices 'root'." 8 60
+done
+
+while true; do
+  PASS1=$(whiptail --title "$WT_TITLE" --passwordbox "Contraseña para '${ADMIN_USER}':" 10 60 3>&1 1>&2 2>&3) || exit 0
+  PASS2=$(whiptail --title "$WT_TITLE" --passwordbox "Repite la contraseña para '${ADMIN_USER}':" 10 60 3>&1 1>&2 2>&3) || exit 0
+  if [ -n "$PASS1" ] && [ "$PASS1" = "$PASS2" ]; then
+    break
+  fi
+  whiptail --title "$WT_TITLE" --msgbox "Las contraseñas están vacías o no coinciden." 8 56
+done
+
+# 5. Confirmación destructiva
+if ! whiptail --title "$WT_TITLE" --defaultno --yes-button "BORRAR E INSTALAR" --no-button "Cancelar" --yesno \
+"CONFIRMACIÓN FINAL — TODOS LOS DATOS EN ESTOS DISCOS SE PERDERÁN:\n\n\
+  Topología ZFS : ${TOPOLOGY}\n\
+  Disco(s)      : ${TARGET_DISKS[*]}\n\
+  Hostname      : ${NODE_HOST}\n\
+  Usuario admin : ${ADMIN_USER} (root bloqueado, acceso vía sudo)\n\
+  Idioma / Tecl.: ${SYS_LOCALE} / ${KEYMAP} (${TIMEZONE})\n\
+  Arranque      : ZFSBootMenu UEFI + Entornos A/B (sovr-A | sovr-B)\n\n\
+¿Proceder con el formateo e instalación?" 17 76; then
+  exit 0
+fi
+
+clear
+trap cleanup_mounts EXIT
+
+step_msg "[1/7] Cargando módulo OpenZFS y limpiando instalaciones previas..."
+modprobe zfs >>"$LOG_FILE" 2>&1 || die "No se pudo cargar el módulo del kernel zfs."
+cleanup_mounts
+
+ZFS_PARTS=()
+EFI_PARTS=()
+
+step_msg "[2/7] Particionando discos GPT (512M EFI + OpenZFS)..."
+for d in "${TARGET_DISKS[@]}"; do
+  wipefs -af "$d" >>"$LOG_FILE" 2>&1
+  sgdisk --zap-all "$d" >>"$LOG_FILE" 2>&1
+  sgdisk -n 1:1M:+512M -t 1:EF00 -c 1:"SOVR-EFI" "$d" >>"$LOG_FILE" 2>&1
+  sgdisk -n 2:0:0      -t 2:BF00 -c 2:"SOVR-ZFS" "$d" >>"$LOG_FILE" 2>&1
+  partprobe "$d" >>"$LOG_FILE" 2>&1 || true
+  udevadm settle
+  p1=$(part_dev "$d" 1)
+  p2=$(part_dev "$d" 2)
+  [ -b "$p1" ] && [ -b "$p2" ] || die "No aparecieron las particiones en ${d}."
+  mkfs.vfat -F32 -n "SOVR-EFI" "$p1" >>"$LOG_FILE" 2>&1
+  EFI_PARTS+=("$p1")
+  ZFS_PARTS+=("$(stable_part_path "$p2")")
+done
+
+step_msg "[3/7] Creando pool OpenZFS zroot y datasets A/B + DATA..."
+mkdir -p "$TARGET"
+POOL_VDEVS=("${ZFS_PARTS[@]}")
+if [ "$TOPOLOGY" = "mirror" ]; then
+  POOL_VDEVS=(mirror "${ZFS_PARTS[@]}")
+fi
+
+zpool create -f -R "$TARGET" \
+  -o ashift=12 -o autotrim=on \
+  -o compatibility=openzfs-2.2-linux \
+  -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
+  -O compression=zstd -O atime=off -O relatime=on \
+  -O normalization=formD -O mountpoint=none -O canmount=off \
+  zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
+
+zfs create -o mountpoint=none -o canmount=off \
+  -o org.zfsbootmenu:rootprefix="root=ZFS=" \
+  -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=300" \
+  zroot/ROOT
+zfs create -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A
+
+zfs create -o mountpoint=none -o canmount=off zroot/DATA
+zfs create -o mountpoint=/home zroot/DATA/home
+zfs create -o mountpoint=/var/lib/containers zroot/DATA/containers
+zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput zroot/DATA/mysql
+zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 zroot/DATA/media
+zfs create -o mountpoint=/var/backups/sovr zroot/DATA/backups
+
+zpool set bootfs=zroot/ROOT/sovr-A zroot
+
+zfs mount zroot/ROOT/sovr-A
+mkdir -p "${TARGET}/home" "${TARGET}/var/lib/containers" "${TARGET}/var/lib/sovr/mysql" "${TARGET}/srv/sovr/media" "${TARGET}/var/backups/sovr"
+zfs mount -a
+
+step_msg "[4/7] Clonando sistema base desde Live squashfs..."
+unsquashfs -f -d "$TARGET" "$SQUASHFS" >>"$LOG_FILE" 2>&1
+
+mkdir -p "${TARGET}/boot/efi" "${TARGET}/etc/zfs"
+mount "${EFI_PARTS[0]}" "${TARGET}/boot/efi"
+for fs in dev dev/pts proc sys run; do
+  mkdir -p "${TARGET}/${fs}"
+  mount --rbind "/${fs}" "${TARGET}/${fs}"
+  mount --make-rslave "${TARGET}/${fs}"
+done
+
+step_msg "[5/7] Configurando sistema, ZFS cachefile, usuario '${ADMIN_USER}' y purga Live..."
+zgenhostid -f "${TARGET}/etc/hostid"
+zpool set cachefile=/etc/zfs/zpool.cache zroot
+cp -f /etc/zfs/zpool.cache "${TARGET}/etc/zfs/zpool.cache"
+
+EFI_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
+cat > "${TARGET}/etc/fstab" <<EOF
+# SOVR Node OS — Sistema raíz montado vía OpenZFS (zroot/ROOT/sovr-*)
+UUID=${EFI_UUID}  /boot/efi  vfat  umask=0077,nofail  0  1
+EOF
+
+echo "$NODE_HOST" > "${TARGET}/etc/hostname"
+cat > "${TARGET}/etc/hosts" <<EOF
+127.0.0.1	localhost
+127.0.1.1	${NODE_HOST}
+
+::1		localhost ip6-localhost ip6-loopback
+EOF
+
+printf 'LANG=%s\n' "$SYS_LOCALE" > "${TARGET}/etc/default/locale"
+cat > "${TARGET}/etc/default/keyboard" <<EOF
+XKBMODEL="pc105"
+XKBLAYOUT="${KEYMAP}"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"
+EOF
+ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "${TARGET}/etc/localtime"
+echo "$TIMEZONE" > "${TARGET}/etc/timezone"
+
+cat > "${TARGET}/tmp/sovr-postinstall.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+rm -rf /etc/systemd/system/getty@tty1.service.d/live-config* /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>/dev/null || true
+
+apt-get purge -y live-boot live-boot-initramfs-tools live-config live-config-systemd live-tools user-setup squashfs-tools || true
+apt-get autoremove -y || true
+
+if [ -f /etc/locale.gen ]; then
+  sed -i 's/^# *${SYS_LOCALE}/${SYS_LOCALE}/' /etc/locale.gen
+  locale-gen || true
+fi
+
+if id "${ADMIN_USER}" >/dev/null 2>&1; then
+  usermod -aG sudo,adm,systemd-journal "${ADMIN_USER}"
+else
+  useradd -m -s /bin/bash -G sudo,adm,systemd-journal "${ADMIN_USER}"
+fi
+printf '%s:%s\n' "${ADMIN_USER}" "\${SOVR_ADMIN_PASS}" | chpasswd
+passwd -l root
+
+systemctl enable zfs.target zfs-import-cache.service zfs-mount.service zfs-import.target || true
+update-initramfs -u -k all
+EOF
+chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
+SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
+rm -f "${TARGET}/tmp/sovr-postinstall.sh"
+unset PASS1 PASS2
+
+step_msg "[6/7] Instalando ZFSBootMenu UEFI (doble ruta + fallback Acer InsydeH2O)..."
+mkdir -p "${TARGET}/boot/efi/EFI/SOVR" "${TARGET}/boot/efi/EFI/BOOT"
+cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/SOVR/zfsbootmenu.efi"
+cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/BOOT/BOOTX64.EFI"
+
+if [ "$TOPOLOGY" = "mirror" ] && [ "${#EFI_PARTS[@]}" -ge 2 ]; then
+  mkdir -p /mnt/sovr-efi2
+  mount "${EFI_PARTS[1]}" /mnt/sovr-efi2
+  mkdir -p /mnt/sovr-efi2/EFI/SOVR /mnt/sovr-efi2/EFI/BOOT
+  cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/SOVR/zfsbootmenu.efi
+  cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/BOOT/BOOTX64.EFI
+  umount /mnt/sovr-efi2
+  rmdir /mnt/sovr-efi2
+fi
+
+HOST_HEX=$(chroot "$TARGET" hostid)
+while IFS= read -r num; do
+  [ -n "$num" ] && efibootmgr -b "$num" -B >>"$LOG_FILE" 2>&1 || true
+done < <(efibootmgr 2>/dev/null | awk -F'[* ]' '/SOVR Node OS/{gsub(/^Boot/,"",$1); print $1}')
+
+efibootmgr --create \
+  --disk "${TARGET_DISKS[0]}" --part 1 \
+  --label "SOVR Node OS" \
+  --loader '\EFI\SOVR\zfsbootmenu.efi' \
+  -u "spl_hostid=${HOST_HEX} zbm.timeout=4 zbm.prefer=zroot" >>"$LOG_FILE" 2>&1 || true
+
+step_msg "[7/7] Creando entorno espejo inicial A/B (zroot/ROOT/sovr-B) y cerrando pool..."
+zfs snapshot zroot/ROOT/sovr-A@base-install
+zfs clone -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A@base-install zroot/ROOT/sovr-B
+
+mkdir -p "${TARGET}/var/log"
+cp -f "$LOG_FILE" "${TARGET}/var/log/sovr-install.log" || true
+
+cleanup_mounts
+trap - EXIT
+
+if whiptail --title "$WT_TITLE" --yes-button "Reiniciar ahora" --no-button "Quedarme en Live" --yesno \
+"Instalación completada con éxito en ${TARGET_DISKS[*]}.\n\n\
+• Entorno activo : zroot/ROOT/sovr-A (clon base listo en sovr-B)\n\
+• Gestor UEFI    : ZFSBootMenu en EFI/SOVR y fallback EFI/BOOT/BOOTX64.EFI\n\
+• Usuario admin  : ${ADMIN_USER} (usa 'sudo' para administración)\n\n\
+Recuerda retirar el medio ISO/USB al reiniciar.\n\
+¿Quieres reiniciar ahora?" 16 74; then
+  systemctl reboot
+fi

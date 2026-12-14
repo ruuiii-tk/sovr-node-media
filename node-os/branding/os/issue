@@ -1,5 +1,6 @@
 
   SOVR Node OS 1.0 (Trixie Base)  |  Kernel \r  |  \n
   Red: \4
-  Consola: sovr status   |   Panel web: https://\4:9090
+  Consola: sovr status  |  Instalar en disco: sudo sovr install
+  Panel web: https://\4:9090
 

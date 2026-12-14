@@ -4,6 +4,7 @@
 
   Comandos rápidos:
     sovr status         Estado del nodo, ZFS, SAI y servicios
+    sudo sovr install   Instalador ZFS A/B + ZFSBootMenu (desde Live ISO)
     sovr ab             Entornos de arranque A/B
     sovr modules list   Módulos instalables bajo demanda (ui, tfg-media)
     sovr doctor         Diagnóstico de firewall, servicios y almacenamiento

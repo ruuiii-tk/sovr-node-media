@@ -63,25 +63,119 @@ cmd_status() {
   printf '\n'
 }
 
+cmd_install() {
+  require_root install
+  [ -x /usr/local/sbin/sovr-install ] || err "Instalador /usr/local/sbin/sovr-install no encontrado en este entorno."
+  exec /usr/local/sbin/sovr-install "$@"
+}
+
+ab_require_zroot() {
+  command -v zfs >/dev/null 2>&1 || err "OpenZFS no disponible en este sistema."
+  zfs list -H zroot/ROOT >/dev/null 2>&1 || err "No existe zroot/ROOT. Ejecuta primero 'sudo sovr install' en bare metal / VM."
+}
+
+ab_valid_name() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]] || err "Nombre de entorno inválido '$1'. Usa letras, números, '.', '-' o '_'."
+}
+
 cmd_ab() {
   local sub="${1:-status}"
+  shift || true
+  local root_src bootfs
+  root_src=$(findmnt -n -o SOURCE / 2>/dev/null || echo "desconocido")
+
   case "$sub" in
-    status|list)
-      local root_src
-      root_src=$(findmnt -n -o SOURCE / 2>/dev/null || echo "desconocido")
-      printf 'Raíz actual: %s\n' "$root_src"
-      if command -v zfs >/dev/null 2>&1 && zfs list -H zroot/ROOT >/dev/null 2>&1; then
-        zfs list -H -o name,used,mountpoint,canmount -r zroot/ROOT
+    status)
+      printf 'Raíz actual   : %s\n' "$root_src"
+      if command -v zpool >/dev/null 2>&1 && zpool list -H zroot >/dev/null 2>&1; then
+        bootfs=$(zpool get -H -o value bootfs zroot 2>/dev/null || echo "-")
+        printf 'Próximo boot  : %s\n' "$bootfs"
+        if [[ "$root_src" == zroot/ROOT/* ]] && [ "$bootfs" != "$root_src" ]; then
+          log "Hay cambio pendiente al reiniciar hacia: $bootfs"
+        fi
       else
-        log "No hay entornos ZFS A/B desplegados (ejecutando desde Live ISO o raíz no-ZFS)."
-        log "Usa sovr-install (Fase 2) para inicializar zroot/ROOT/sovr-A y sovr-B con ZFSBootMenu."
+        log "Sin pool zroot activo (Live ISO). Usa 'sudo sovr install' para desplegar ZFS A/B."
       fi
       ;;
-    clone|activate|rollback)
-      err "Subcomando 'sovr ab $sub' disponible tras inicializar entornos A/B en Fase 2 (sovr-install)."
+    list)
+      ab_require_zroot
+      bootfs=$(zpool get -H -o value bootfs zroot 2>/dev/null || echo "-")
+      printf '%-26s %-8s %-20s %s\n' "ENTORNO" "USADO" "CREADO" "ESTADO"
+      while IFS=$'\t' read -r name used creation; do
+        local flags=""
+        [ "$name" = "$root_src" ] && flags="[ACTIVO]"
+        [ "$name" = "$bootfs" ] && flags="${flags:+${flags} }[BOOT]"
+        printf '%-26s %-8s %-20s %s\n' "${name#zroot/ROOT/}" "$used" "$creation" "${flags:--}"
+      done < <(zfs list -H -d 1 -o name,used,creation zroot/ROOT | grep '^zroot/ROOT/')
+      ;;
+    clone)
+      require_root ab clone "$@"
+      ab_require_zroot
+      local target="${1:-}"
+      local force="${2:-}"
+      [ -n "$target" ] || err "Uso: sudo sovr ab clone <nombre> [--force]"
+      ab_valid_name "$target"
+      [[ "$root_src" == zroot/ROOT/* ]] || err "Solo puedes clonar cuando el sistema está arrancado desde zroot/ROOT/* (actual: $root_src)."
+      local dst="zroot/ROOT/${target}"
+      if zfs list -H "$dst" >/dev/null 2>&1; then
+        [ "$force" = "--force" ] || err "El entorno '$target' ya existe. Usa '--force' para reemplazarlo."
+        [ "$dst" != "$root_src" ] || err "No puedes reemplazar el entorno actualmente montado ($target)."
+        bootfs=$(zpool get -H -o value bootfs zroot 2>/dev/null || echo "-")
+        [ "$dst" != "$bootfs" ] || err "No puedes reemplazar el entorno marcado como próximo boot ($target)."
+        zfs destroy -r "$dst"
+      fi
+      local snap="${root_src}@ab-$(date +%Y%m%d-%H%M%S)"
+      log "Creando snapshot origen: $snap"
+      zfs snapshot "$snap"
+      log "Clonando entorno A/B: $dst"
+      zfs clone -o mountpoint=/ -o canmount=noauto "$snap" "$dst"
+      log "Entorno '$target' creado. Actívalo para el próximo reinicio con: sudo sovr ab activate $target"
+      ;;
+    activate)
+      require_root ab activate "$@"
+      ab_require_zroot
+      local target="${1:-}"
+      [ -n "$target" ] || err "Uso: sudo sovr ab activate <nombre>"
+      local dst="zroot/ROOT/${target#zroot/ROOT/}"
+      zfs list -H "$dst" >/dev/null 2>&1 || err "No existe el entorno '$dst'."
+      zpool set "bootfs=${dst}" zroot
+      log "Entorno predeterminado cambiado a '${dst#zroot/ROOT/}'. Reinicia para aplicarlo."
+      ;;
+    rollback)
+      require_root ab rollback
+      ab_require_zroot
+      local next=""
+      case "$root_src" in
+        zroot/ROOT/sovr-A) next="zroot/ROOT/sovr-B" ;;
+        zroot/ROOT/sovr-B) next="zroot/ROOT/sovr-A" ;;
+        *) err "Rollback rápido requiere estar en 'sovr-A' o 'sovr-B'. Usa 'sudo sovr ab activate <nombre>'." ;;
+      esac
+      zfs list -H "$next" >/dev/null 2>&1 || err "No existe el entorno alterno '$next'."
+      zpool set "bootfs=${next}" zroot
+      log "Rollback programado hacia '${next#zroot/ROOT/}'. Reinicia para arrancar en él."
+      ;;
+    delete)
+      require_root ab delete "$@"
+      ab_require_zroot
+      local target="${1:-}"
+      [ -n "$target" ] || err "Uso: sudo sovr ab delete <nombre>"
+      local dst="zroot/ROOT/${target#zroot/ROOT/}"
+      bootfs=$(zpool get -H -o value bootfs zroot 2>/dev/null || echo "-")
+      [ "$dst" != "$root_src" ] || err "Prohibido borrar el entorno actualmente montado ($target)."
+      [ "$dst" != "$bootfs" ] || err "Prohibido borrar el entorno configurado para el próximo arranque ($target)."
+      zfs list -H "$dst" >/dev/null 2>&1 || err "No existe '$dst'."
+      local clones c
+      clones=$(zfs get -H -o value clones "$dst" 2>/dev/null || echo "-")
+      if [ "$clones" != "-" ] && [ -n "$clones" ]; then
+        IFS=',' read -r c _ <<< "$clones"
+        log "Promoviendo clon dependiente '${c%@*}' antes de eliminar..."
+        zfs promote "${c%@*}"
+      fi
+      zfs destroy -r "$dst"
+      log "Entorno '${dst#zroot/ROOT/}' eliminado."
       ;;
     *)
-      err "Uso: sovr ab [status|list|clone|activate|rollback]"
+      err "Uso: sovr ab <status|list|clone|activate|rollback|delete>"
       ;;
   esac
 }
@@ -154,8 +248,10 @@ cmd_modules() {
       case "$mod" in
         ui)
           apt-get update
-          apt-get install -y --no-install-recommends cage firefox-esr seatd fonts-dejavu-core
+          apt-get install -y --no-install-recommends cage firefox-esr seatd fonts-dejavu-core libgl1-mesa-dri
           systemctl enable --now seatd || true
+          systemctl start cockpit.socket || true
+          command -v remotectl >/dev/null 2>&1 && remotectl certificate --ensure || true
           write_firefox_policies
           touch "${MODULES_STATE_DIR}/ui"
           log "Módulo 'ui' instalado. Ejecuta: sovr ui"
@@ -221,11 +317,24 @@ cmd_ui() {
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 0700 "$XDG_RUNTIME_DIR"
+
+  local prof="/tmp/sovr-ui-profile-$(id -u)"
+  rm -rf "$prof"
+  mkdir -p "$prof"
+
   if systemd-detect-virt --quiet 2>/dev/null; then
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
+    export LIBGL_ALWAYS_SOFTWARE=1
+    cat > "${prof}/user.js" <<'JS'
+user_pref("gfx.webrender.software", true);
+user_pref("layers.acceleration.disabled", true);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+JS
   fi
-  exec cage -s -- firefox-esr --kiosk --private-window "$target_url"
+
+  exec cage -s -- firefox-esr --kiosk --profile "$prof" --new-instance "$target_url"
 }
 
 cmd_doctor() {
@@ -236,8 +345,10 @@ cmd_doctor() {
     printf 'ZFS: sin pool zroot activo\n'
   fi
   printf '\n--- Servicios ---\n'
+  local s st
   for s in NetworkManager cockpit.socket nftables fail2ban apparmor sovr-battery-guard.timer; do
-    printf '%-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
+    st=$(systemctl is-active "$s" 2>/dev/null || true)
+    printf '%-28s %s\n' "$s" "${st:-unknown}"
   done
   printf '\n--- Puertos escuchando ---\n'
   ss -tulpn 2>/dev/null | head -n 20 || true
@@ -252,8 +363,10 @@ usage() {
 SOVR Node OS CLI v${SOVR_VERSION}
 
 Uso: sovr <subcomando> [argumentos]
+  install                   Instalador TUI offline sobre OpenZFS A/B + ZFSBootMenu
   status                    Estado global del nodo (ZFS, red, SAI/batería, servicios)
-  ab [status|list]          Entornos de arranque A/B (alias compatible: be)
+  ab <status|list|clone|activate|rollback|delete>
+                            Gestión de entornos de arranque A/B (alias: be)
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
                             Módulos bajo demanda: cockpit, ui, tfg-media
@@ -264,6 +377,7 @@ EOF
 }
 
 case "${1:-help}" in
+  install)      shift; cmd_install "$@" ;;
   status)       shift; cmd_status "$@" ;;
   ab|be)        shift; cmd_ab "$@" ;;
   update)       shift; cmd_update "$@" ;;

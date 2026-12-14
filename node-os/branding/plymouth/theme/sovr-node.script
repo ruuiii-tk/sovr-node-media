@@ -27,8 +27,13 @@ logo_y = Math.Int(screen_h * 0.48) - Math.Int(target_h / 2);
 if (BGRT_PRESENT == 1) {
   bgrt_img = Image("bgrt.png");
   bgrt_sprite = Sprite(bgrt_img);
-  bgrt_sprite.SetPosition(BGRT_X, BGRT_Y, 5);
-  bgrt_bottom = BGRT_Y + bgrt_img.GetHeight();
+  bgrt_x = Math.Int((screen_w - bgrt_img.GetWidth()) / 2);
+  bgrt_y = BGRT_Y;
+  max_bgrt_y = Math.Int(screen_h * 0.45) - bgrt_img.GetHeight();
+  if (bgrt_y > max_bgrt_y) bgrt_y = max_bgrt_y;
+  if (bgrt_y < 24) bgrt_y = 24;
+  bgrt_sprite.SetPosition(bgrt_x, bgrt_y, 5);
+  bgrt_bottom = bgrt_y + bgrt_img.GetHeight();
   logo_y = bgrt_bottom + Math.Int(screen_h * 0.055);
   max_logo_y = screen_h - target_h - Math.Int(screen_h * 0.08);
   if (logo_y > max_logo_y) logo_y = max_logo_y;
