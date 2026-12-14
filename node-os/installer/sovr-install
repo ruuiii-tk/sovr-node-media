@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_FILE="/var/log/sovr-install.log"
 TARGET="/mnt/sovr-target"
 SQUASHFS="/run/live/medium/live/filesystem.squashfs"
 ZBM_SRC="/usr/share/sovr-node/zfsbootmenu.efi"
-WT_TITLE="SOVR Node OS 1.0 — Instalador Bare Metal"
 
 die() {
   local msg="$*"
   echo "[sovr-install] ERROR: $msg" | tee -a "$LOG_FILE" >&2
-  whiptail --title "$WT_TITLE" --msgbox "Error durante la instalación:\n\n${msg}\n\nConsulta el registro en: ${LOG_FILE}" 14 70 2>/dev/null || true
   exit 1
+}
+
+emit_step() {
+  local idx="$1" pct="$2" desc="$3"
+  printf '@@STEP %s/8 %s %s@@\n' "$idx" "$pct" "$desc"
+  printf '\n==> [%s/8] %s\n' "$idx" "$desc" >> "$LOG_FILE"
 }
 
 cleanup_mounts() {
   set +e
-  for mp in "${TARGET}/run" "${TARGET}/sys" "${TARGET}/proc" "${TARGET}/dev/pts" "${TARGET}/dev" "${TARGET}/boot/efi"; do
+  for mp in "${TARGET}/mnt/vboxga" "/mnt/sovr-vboxga" "${TARGET}/run" "${TARGET}/sys" "${TARGET}/proc" "${TARGET}/dev/pts" "${TARGET}/dev" "${TARGET}/boot/efi"; do
     mountpoint -q "$mp" && umount -lf "$mp" >/dev/null 2>&1
   done
   command -v zfs >/dev/null 2>&1 && zfs unmount -a >/dev/null 2>&1
@@ -42,228 +47,255 @@ stable_part_path() {
   fi
 }
 
-step_msg() {
-  printf '\n==> %s\n' "$*" | tee -a "$LOG_FILE"
+check_prereqs() {
+  [ "$(id -u)" -eq 0 ] || die "Debes ejecutar el instalador como root (sudo sovr install)."
+  [ -d /sys/firmware/efi ] || die "El equipo no arrancó en modo UEFI. Activa UEFI en BIOS/VirtualBox antes de instalar."
+  [ -f "$SQUASHFS" ] || die "No se encontró ${SQUASHFS}. Ejecuta este instalador desde la Live ISO oficial."
+  [ -f "$ZBM_SRC" ] || die "Falta ${ZBM_SRC} en la imagen Live."
+
+  for bin in python3 sgdisk wipefs partprobe mkfs.vfat unsquashfs zpool zfs zgenhostid efibootmgr blkid; do
+    command -v "$bin" >/dev/null 2>&1 || die "Falta la herramienta requerida '${bin}'."
+  done
 }
 
-[ "$(id -u)" -eq 0 ] || die "Debes ejecutar el instalador como root (sudo sovr install)."
-[ -d /sys/firmware/efi ] || die "El equipo no arrancó en modo UEFI. Activa UEFI en BIOS/VirtualBox antes de instalar."
-[ -f "$SQUASHFS" ] || die "No se encontró ${SQUASHFS}. Ejecuta este instalador desde la Live ISO oficial."
-[ -f "$ZBM_SRC" ] || die "Falta ${ZBM_SRC} en la imagen Live."
+install_vbox_guest_from_live() {
+  local mnt_host="/mnt/sovr-vboxga" iso_tmp="/tmp/sovr-vboxga.iso" found_cd=0 ver="" rc=0
+  mkdir -p "$mnt_host" "${TARGET}/mnt/vboxga"
 
-for bin in whiptail sgdisk wipefs partprobe mkfs.vfat unsquashfs zpool zfs zgenhostid efibootmgr blkid; do
-  command -v "$bin" >/dev/null 2>&1 || die "Falta la herramienta requerida '${bin}'."
-done
-
-: > "$LOG_FILE"
-
-# 1. Pacta Clara y Licencias
-if ! whiptail --title "$WT_TITLE" --yes-button "Aceptar y continuar" --no-button "Cancelar" --yesno \
-"SOVR Node OS 1.0 — Pacta Clara y Licencias de Software Libre\n\n\
-• Soberanía local: sin telemetría, sin cuentas en la nube ni rastreadores.\n\
-• Arquitectura A/B OpenZFS: zroot/ROOT/sovr-A y sovr-B separados de zroot/DATA.\n\
-• Software libre incluido con atribución transparente:\n\
-  Debian 13 (trixie) · OpenZFS (CDDL) · ZFSBootMenu (MIT)\n\
-  Podman (Apache 2.0) · Cockpit (LGPL 2.1) · Plymouth (GPLv2)\n\n\
-Este software se entrega «tal cual», sin garantías implícitas. El proceso\n\
-formateará por completo los discos que selecciones a continuación.\n\n\
-¿Aceptas estos términos y deseas continuar?" 20 76; then
-  exit 0
-fi
-
-# 2. Idioma, teclado y zona horaria
-SYS_LOCALE=$(whiptail --title "$WT_TITLE" --menu "Selecciona el idioma del sistema:" 13 64 2 \
-  "es_ES.UTF-8" "Español (España)" \
-  "en_US.UTF-8" "English (United States)" 3>&1 1>&2 2>&3) || exit 0
-
-KEYMAP=$(whiptail --title "$WT_TITLE" --menu "Selecciona la distribución de teclado:" 13 64 2 \
-  "es" "Español (ES)" \
-  "us" "Inglés (US)" 3>&1 1>&2 2>&3) || exit 0
-
-TIMEZONE=$(whiptail --title "$WT_TITLE" --menu "Selecciona la zona horaria:" 14 64 3 \
-  "Europe/Madrid" "Europa / Madrid (CET/CEST)" \
-  "Atlantic/Canary" "Canarias (WET/WEST)" \
-  "UTC" "Tiempo Universal Coordinado (UTC)" 3>&1 1>&2 2>&3) || exit 0
-
-# 3. Detección de discos físicos excluyendo el medio Live
-LIVE_SRC=$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null || true)
-LIVE_PARENT=""
-if [ -n "$LIVE_SRC" ] && [[ "$LIVE_SRC" == /dev/* ]]; then
-  LIVE_PARENT=$(lsblk -no PKNAME "$LIVE_SRC" 2>/dev/null | head -n 1 || true)
-  [ -n "$LIVE_PARENT" ] && LIVE_PARENT="/dev/${LIVE_PARENT}"
-fi
-
-DISK_MENU=()
-while IFS='|' read -r dname dsize dmodel dtran; do
-  [ -n "$dname" ] || continue
-  [ "$dname" = "$LIVE_PARENT" ] && continue
-  label="${dsize} · ${dmodel:-Disco} (${dtran:-local})"
-  DISK_MENU+=("$dname" "$label")
-done < <(lsblk -d -n -p -o NAME,SIZE,MODEL,TRAN,TYPE | awk '$NF=="disk" && $1 !~ /(loop|sr|ram|zram)/ {printf "%s|%s|%s|%s\n", $1, $2, $3, $4}')
-
-[ "${#DISK_MENU[@]}" -ge 2 ] || die "No se detectaron discos de destino disponibles (excluyendo el medio de arranque)."
-
-TOPOLOGY=$(whiptail --title "$WT_TITLE" --menu "Topología de almacenamiento OpenZFS:" 14 70 2 \
-  "single" "1 disco (Acer A515-43 120 GB / VM estándar)" \
-  "mirror" "2 discos en Mirror RAID-1 (redundancia frente a fallo físico)" 3>&1 1>&2 2>&3) || exit 0
-
-DISK1=$(whiptail --title "$WT_TITLE" --menu "Selecciona el DISCO PRINCIPAL (se borrará entero):" 16 74 6 "${DISK_MENU[@]}" 3>&1 1>&2 2>&3) || exit 0
-TARGET_DISKS=("$DISK1")
-
-if [ "$TOPOLOGY" = "mirror" ]; then
-  DISK2_MENU=()
-  for ((i=0; i<${#DISK_MENU[@]}; i+=2)); do
-    [ "${DISK_MENU[i]}" = "$DISK1" ] && continue
-    DISK2_MENU+=("${DISK_MENU[i]}" "${DISK_MENU[i+1]}")
+  for dev in /dev/sr0 /dev/sr1; do
+    [ -b "$dev" ] || continue
+    if mount -o ro "$dev" "$mnt_host" >>"$LOG_FILE" 2>&1; then
+      if [ -f "${mnt_host}/VBoxLinuxAdditions.run" ]; then
+        found_cd=1
+        break
+      fi
+      umount "$mnt_host" >/dev/null 2>&1 || true
+    fi
   done
-  [ "${#DISK2_MENU[@]}" -ge 2 ] || die "Elegiste Mirror ZFS pero solo hay 1 disco disponible."
-  DISK2=$(whiptail --title "$WT_TITLE" --menu "Selecciona el SEGUNDO DISCO del Mirror (se borrará entero):" 16 74 6 "${DISK2_MENU[@]}" 3>&1 1>&2 2>&3) || exit 0
-  TARGET_DISKS+=("$DISK2")
-fi
 
-# 4. Identidad del nodo y usuario administrador
-while true; do
-  NODE_HOST=$(whiptail --title "$WT_TITLE" --inputbox "Nombre del servidor (hostname):" 10 60 "sovr-node" 3>&1 1>&2 2>&3) || exit 0
-  [[ "$NODE_HOST" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] && break
-  whiptail --title "$WT_TITLE" --msgbox "Hostname inválido. Usa solo minúsculas, números y guiones." 8 60
-done
-
-while true; do
-  ADMIN_USER=$(whiptail --title "$WT_TITLE" --inputbox "Usuario administrador (sudo):" 10 60 "sovr" 3>&1 1>&2 2>&3) || exit 0
-  [[ "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$ADMIN_USER" != "root" ] && break
-  whiptail --title "$WT_TITLE" --msgbox "Usuario inválido. Usa minúsculas/números y no utilices 'root'." 8 60
-done
-
-while true; do
-  PASS1=$(whiptail --title "$WT_TITLE" --passwordbox "Contraseña para '${ADMIN_USER}':" 10 60 3>&1 1>&2 2>&3) || exit 0
-  PASS2=$(whiptail --title "$WT_TITLE" --passwordbox "Repite la contraseña para '${ADMIN_USER}':" 10 60 3>&1 1>&2 2>&3) || exit 0
-  if [ -n "$PASS1" ] && [ "$PASS1" = "$PASS2" ]; then
-    break
+  if [ "$found_cd" -eq 0 ]; then
+    ver=$(curl -fsSL --max-time 15 https://download.virtualbox.org/virtualbox/LATEST-STABLE.TXT 2>/dev/null | tr -d '[:space:]' || true)
+    if [ -n "$ver" ]; then
+      echo "  Descargando VBoxGuestAdditions_${ver}.iso..." | tee -a "$LOG_FILE"
+      if curl -fL --retry 2 --max-time 180 -o "$iso_tmp" "https://download.virtualbox.org/virtualbox/${ver}/VBoxGuestAdditions_${ver}.iso" >>"$LOG_FILE" 2>&1; then
+        mount -o loop,ro "$iso_tmp" "$mnt_host" >>"$LOG_FILE" 2>&1 || true
+      fi
+    fi
   fi
-  whiptail --title "$WT_TITLE" --msgbox "Las contraseñas están vacías o no coinciden." 8 56
-done
 
-# 5. Confirmación destructiva
-if ! whiptail --title "$WT_TITLE" --defaultno --yes-button "BORRAR E INSTALAR" --no-button "Cancelar" --yesno \
-"CONFIRMACIÓN FINAL — TODOS LOS DATOS EN ESTOS DISCOS SE PERDERÁN:\n\n\
-  Topología ZFS : ${TOPOLOGY}\n\
-  Disco(s)      : ${TARGET_DISKS[*]}\n\
-  Hostname      : ${NODE_HOST}\n\
-  Usuario admin : ${ADMIN_USER} (root bloqueado, acceso vía sudo)\n\
-  Idioma / Tecl.: ${SYS_LOCALE} / ${KEYMAP} (${TIMEZONE})\n\
-  Arranque      : ZFSBootMenu UEFI + Entornos A/B (sovr-A | sovr-B)\n\n\
-¿Proceder con el formateo e instalación?" 17 76; then
-  exit 0
+  if [ ! -f "${mnt_host}/VBoxLinuxAdditions.run" ]; then
+    echo "AVISO: Sin CD ni acceso a virtualbox.org; ejecuta luego: sudo sovr modules install vbox-guest" | tee -a "$LOG_FILE"
+    rm -f "$iso_tmp"
+    rmdir "$mnt_host" "${TARGET}/mnt/vboxga" 2>/dev/null || true
+    return 0
+  fi
+
+  mount --bind "$mnt_host" "${TARGET}/mnt/vboxga"
+  cat > "${TARGET}/tmp/sovr-vboxga-install.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends bzip2 tar perl dkms linux-headers-amd64 build-essential
+rc=0
+sh /mnt/vboxga/VBoxLinuxAdditions.run --nox11 || rc=$?
+if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+  exit "$rc"
 fi
+systemctl enable vboxadd-service.service 2>/dev/null || true
+mkdir -p /var/lib/sovr/modules
+touch /var/lib/sovr/modules/vbox-guest
+EOF
+  chmod +x "${TARGET}/tmp/sovr-vboxga-install.sh"
+  if ! chroot "$TARGET" /tmp/sovr-vboxga-install.sh >>"$LOG_FILE" 2>&1; then
+    rc=$?
+    echo "AVISO: VirtualBox Guest Additions devolvió código ${rc}; podrás reintentarlo con 'sudo sovr modules install vbox-guest'." | tee -a "$LOG_FILE"
+  else
+    echo "  VirtualBox Guest Additions instaladas correctamente." | tee -a "$LOG_FILE"
+  fi
+  rm -f "${TARGET}/tmp/sovr-vboxga-install.sh"
+  umount -lf "${TARGET}/mnt/vboxga" >/dev/null 2>&1 || true
+  umount -lf "$mnt_host" >/dev/null 2>&1 || true
+  rm -f "$iso_tmp"
+  rmdir "$mnt_host" "${TARGET}/mnt/vboxga" 2>/dev/null || true
+}
 
-clear
-trap cleanup_mounts EXIT
+apply_config() {
+  local cfg_json="$1"
+  [ -f "$cfg_json" ] || die "Archivo de configuración no encontrado: ${cfg_json}"
+  check_prereqs
+  : > "$LOG_FILE"
 
-step_msg "[1/7] Cargando módulo OpenZFS y limpiando instalaciones previas..."
-modprobe zfs >>"$LOG_FILE" 2>&1 || die "No se pudo cargar el módulo del kernel zfs."
-cleanup_mounts
+  local CFG_SH="${cfg_json}.env"
+  python3 - "$cfg_json" "$CFG_SH" <<'PY'
+import json, shlex, sys
+cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+disks = [str(d) for d in cfg.get("disks", []) if d]
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    def put(k, v):
+        out.write(f"{k}={shlex.quote(str(v))}\n")
+    put("SYS_LOCALE", cfg.get("locale", "es_ES.UTF-8"))
+    put("KEYMAP", cfg.get("keymap", "es"))
+    put("TIMEZONE", cfg.get("timezone", "Europe/Madrid"))
+    put("NET_MODE", cfg.get("net_mode", "dhcp"))
+    put("NET_IFACE", cfg.get("net_iface", "enp0s3"))
+    put("NET_CIDR", cfg.get("net_cidr", ""))
+    put("NET_GW", cfg.get("net_gw", ""))
+    put("NET_DNS", cfg.get("net_dns", ""))
+    put("TOPOLOGY", cfg.get("topology", "single"))
+    out.write("TARGET_DISKS=(" + " ".join(shlex.quote(d) for d in disks) + ")\n")
+    put("NODE_HOST", cfg.get("hostname", "sovr-node"))
+    put("ADMIN_USER", cfg.get("admin_user", "sovr"))
+    put("PASS1", cfg.get("password", ""))
+    put("INSTALL_VBOX_GUEST", "true" if cfg.get("install_vbox_guest") else "false")
+    put("INSTALL_UI", "true" if cfg.get("install_ui") else "false")
+PY
+  # shellcheck disable=SC1090
+  source "$CFG_SH"
+  rm -f "$CFG_SH" "$cfg_json"
 
-ZFS_PARTS=()
-EFI_PARTS=()
+  [ "${#TARGET_DISKS[@]}" -ge 1 ] || die "No se especificaron discos de destino."
+  [ -n "$PASS1" ] || die "La contraseña de administrador llegó vacía."
 
-step_msg "[2/7] Particionando discos GPT (512M EFI + OpenZFS)..."
-for d in "${TARGET_DISKS[@]}"; do
-  wipefs -af "$d" >>"$LOG_FILE" 2>&1
-  sgdisk --zap-all "$d" >>"$LOG_FILE" 2>&1
-  sgdisk -n 1:1M:+512M -t 1:EF00 -c 1:"SOVR-EFI" "$d" >>"$LOG_FILE" 2>&1
-  sgdisk -n 2:0:0      -t 2:BF00 -c 2:"SOVR-ZFS" "$d" >>"$LOG_FILE" 2>&1
-  partprobe "$d" >>"$LOG_FILE" 2>&1 || true
-  udevadm settle
-  p1=$(part_dev "$d" 1)
-  p2=$(part_dev "$d" 2)
-  [ -b "$p1" ] && [ -b "$p2" ] || die "No aparecieron las particiones en ${d}."
-  mkfs.vfat -F32 -n "SOVR-EFI" "$p1" >>"$LOG_FILE" 2>&1
-  EFI_PARTS+=("$p1")
-  ZFS_PARTS+=("$(stable_part_path "$p2")")
-done
+  trap cleanup_mounts EXIT
 
-step_msg "[3/7] Creando pool OpenZFS zroot y datasets A/B + DATA..."
-mkdir -p "$TARGET"
-POOL_VDEVS=("${ZFS_PARTS[@]}")
-if [ "$TOPOLOGY" = "mirror" ]; then
-  POOL_VDEVS=(mirror "${ZFS_PARTS[@]}")
-fi
+  emit_step 1 8 "Cargando módulo OpenZFS y limpiando instalaciones previas..."
+  modprobe zfs >>"$LOG_FILE" 2>&1 || die "No se pudo cargar el módulo del kernel zfs."
+  cleanup_mounts
 
-zpool create -f -R "$TARGET" \
-  -o ashift=12 -o autotrim=on \
-  -o compatibility=openzfs-2.2-linux \
-  -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
-  -O compression=zstd -O atime=off -O relatime=on \
-  -O normalization=formD -O mountpoint=none -O canmount=off \
-  zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
+  local ZFS_PARTS=() EFI_PARTS=() p1 p2 d
 
-zfs create -o mountpoint=none -o canmount=off \
-  -o org.zfsbootmenu:rootprefix="root=ZFS=" \
-  -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=300" \
-  zroot/ROOT
-zfs create -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A
-zpool set bootfs=zroot/ROOT/sovr-A zroot
-zfs mount zroot/ROOT/sovr-A
+  emit_step 2 18 "Particionando discos GPT (512M EFI + OpenZFS)..."
+  for d in "${TARGET_DISKS[@]}"; do
+    wipefs -af "$d" >>"$LOG_FILE" 2>&1
+    sgdisk --zap-all "$d" >>"$LOG_FILE" 2>&1
+    sgdisk -n 1:1M:+512M -t 1:EF00 -c 1:"SOVR-EFI" "$d" >>"$LOG_FILE" 2>&1
+    sgdisk -n 2:0:0      -t 2:BF00 -c 2:"SOVR-ZFS" "$d" >>"$LOG_FILE" 2>&1
+    partprobe "$d" >>"$LOG_FILE" 2>&1 || true
+    udevadm settle
+    p1=$(part_dev "$d" 1)
+    p2=$(part_dev "$d" 2)
+    [ -b "$p1" ] && [ -b "$p2" ] || die "No aparecieron las particiones en ${d}."
+    mkfs.vfat -F32 -n "SOVR-EFI" "$p1" >>"$LOG_FILE" 2>&1
+    EFI_PARTS+=("$p1")
+    ZFS_PARTS+=("$(stable_part_path "$p2")")
+  done
 
-zfs create -o mountpoint=none -o canmount=off zroot/DATA
-zfs create -o mountpoint=/home zroot/DATA/home
-zfs create -o mountpoint=/var/lib/containers zroot/DATA/containers
-zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput zroot/DATA/mysql
-zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 zroot/DATA/media
-zfs create -o mountpoint=/var/backups/sovr zroot/DATA/backups
-zfs mount -a
+  emit_step 3 30 "Creando pool OpenZFS zroot y datasets A/B + DATA..."
+  mkdir -p "$TARGET"
+  local POOL_VDEVS=("${ZFS_PARTS[@]}")
+  if [ "$TOPOLOGY" = "mirror" ]; then
+    POOL_VDEVS=(mirror "${ZFS_PARTS[@]}")
+  fi
 
-step_msg "[4/7] Clonando sistema base desde Live squashfs..."
-unsquashfs -f -d "$TARGET" "$SQUASHFS" >>"$LOG_FILE" 2>&1
+  zpool create -f -R "$TARGET" \
+    -o ashift=12 -o autotrim=on \
+    -o compatibility=openzfs-2.2-linux \
+    -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
+    -O compression=zstd -O atime=off -O relatime=on \
+    -O normalization=formD -O mountpoint=none -O canmount=off \
+    zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
 
-mkdir -p "${TARGET}/boot/efi" "${TARGET}/etc/zfs"
-mount "${EFI_PARTS[0]}" "${TARGET}/boot/efi"
-mkdir -p "${TARGET}/dev" "${TARGET}/dev/pts" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run"
-mount --bind /dev "${TARGET}/dev"
-mount --bind /dev/pts "${TARGET}/dev/pts"
-mount -t proc proc "${TARGET}/proc"
-mount -t sysfs sysfs "${TARGET}/sys"
-mount -t tmpfs tmpfs "${TARGET}/run"
+  zfs create -o mountpoint=none -o canmount=off \
+    -o org.zfsbootmenu:rootprefix="root=ZFS=" \
+    -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=300" \
+    zroot/ROOT
+  zfs create -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A
+  zpool set bootfs=zroot/ROOT/sovr-A zroot
+  zfs mount zroot/ROOT/sovr-A
 
-step_msg "[5/7] Configurando sistema, ZFS cachefile, usuario '${ADMIN_USER}' y purga Live..."
-zgenhostid -f -o "${TARGET}/etc/hostid"
-mkdir -p /etc/zfs "${TARGET}/etc/zfs"
-zpool set cachefile=/etc/zfs/zpool.cache zroot >>"$LOG_FILE" 2>&1 || true
-if [ -f /etc/zfs/zpool.cache ]; then
-  cp -f /etc/zfs/zpool.cache "${TARGET}/etc/zfs/zpool.cache"
-fi
+  zfs create -o mountpoint=none -o canmount=off zroot/DATA
+  zfs create -o mountpoint=/home zroot/DATA/home
+  zfs create -o mountpoint=/var/lib/containers zroot/DATA/containers
+  zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput zroot/DATA/mysql
+  zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 zroot/DATA/media
+  zfs create -o mountpoint=/var/backups/sovr zroot/DATA/backups
+  zfs mount -a
 
-EFI_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
-cat > "${TARGET}/etc/fstab" <<EOF
+  emit_step 4 50 "Clonando sistema base desde Live squashfs..."
+  unsquashfs -f -d "$TARGET" "$SQUASHFS" >>"$LOG_FILE" 2>&1
+
+  mkdir -p "${TARGET}/boot/efi" "${TARGET}/etc/zfs"
+  mount "${EFI_PARTS[0]}" "${TARGET}/boot/efi"
+  mkdir -p "${TARGET}/dev" "${TARGET}/dev/pts" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run"
+  mount --bind /dev "${TARGET}/dev"
+  mount --bind /dev/pts "${TARGET}/dev/pts"
+  mount -t proc proc "${TARGET}/proc"
+  mount -t sysfs sysfs "${TARGET}/sys"
+  mount -t tmpfs tmpfs "${TARGET}/run"
+
+  emit_step 5 68 "Configurando sistema, red, banners y usuario '${ADMIN_USER}'..."
+  zgenhostid -f -o "${TARGET}/etc/hostid"
+  mkdir -p /etc/zfs "${TARGET}/etc/zfs"
+  zpool set cachefile=/etc/zfs/zpool.cache zroot >>"$LOG_FILE" 2>&1 || true
+  if [ -f /etc/zfs/zpool.cache ]; then
+    cp -f /etc/zfs/zpool.cache "${TARGET}/etc/zfs/zpool.cache"
+  fi
+
+  local EFI_UUID
+  EFI_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
+  cat > "${TARGET}/etc/fstab" <<EOF
 # SOVR Node OS — Sistema raíz montado vía OpenZFS (zroot/ROOT/sovr-*)
 UUID=${EFI_UUID}  /boot/efi  vfat  umask=0077,nofail  0  1
 EOF
 
-echo "$NODE_HOST" > "${TARGET}/etc/hostname"
-cat > "${TARGET}/etc/hosts" <<EOF
+  echo "$NODE_HOST" > "${TARGET}/etc/hostname"
+  cat > "${TARGET}/etc/hosts" <<EOF
 127.0.0.1	localhost
 127.0.1.1	${NODE_HOST}
 
 ::1		localhost ip6-localhost ip6-loopback
 EOF
 
-printf 'LANG=%s\n' "$SYS_LOCALE" > "${TARGET}/etc/default/locale"
-cat > "${TARGET}/etc/default/keyboard" <<EOF
+  printf 'LANG=%s\n' "$SYS_LOCALE" > "${TARGET}/etc/default/locale"
+  cat > "${TARGET}/etc/default/keyboard" <<EOF
 XKBMODEL="pc105"
 XKBLAYOUT="${KEYMAP}"
 XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 EOF
-ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "${TARGET}/etc/localtime"
-echo "$TIMEZONE" > "${TARGET}/etc/timezone"
+  ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "${TARGET}/etc/localtime"
+  echo "$TIMEZONE" > "${TARGET}/etc/timezone"
 
-cat > "${TARGET}/tmp/sovr-postinstall.sh" <<EOF
+  if [ -f /usr/share/sovr-node/issue.installed ]; then
+    cp -f /usr/share/sovr-node/issue.installed "${TARGET}/etc/issue"
+  fi
+  if [ -f /usr/share/sovr-node/motd.installed ]; then
+    cp -f /usr/share/sovr-node/motd.installed "${TARGET}/etc/motd"
+  fi
+
+  if [ "$NET_MODE" = "static" ] && [ -n "$NET_CIDR" ] && [ -n "$NET_GW" ]; then
+    local NM_DIR="${TARGET}/etc/NetworkManager/system-connections"
+    local DNS_SEMI
+    DNS_SEMI=$(printf '%s' "$NET_DNS" | tr ' ,' ';' | sed 's/;;*/;/g; s/^;//; s/;$/;/')
+    mkdir -p "$NM_DIR"
+    cat > "${NM_DIR}/sovr-static.nmconnection" <<EOF
+[connection]
+id=sovr-static
+type=ethernet
+interface-name=${NET_IFACE}
+autoconnect=true
+
+[ipv4]
+method=manual
+address1=${NET_CIDR},${NET_GW}
+dns=${DNS_SEMI}
+ignore-auto-dns=true
+
+[ipv6]
+method=auto
+EOF
+    chmod 0600 "${NM_DIR}/sovr-static.nmconnection"
+  fi
+
+  cat > "${TARGET}/tmp/sovr-postinstall.sh" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 rm -rf /etc/systemd/system/getty@tty1.service.d/live-config* /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>/dev/null || true
+systemctl disable sovr-plymouth-outro.service 2>/dev/null || true
 
 apt-get purge -y live-boot live-boot-initramfs-tools live-config live-config-systemd live-tools user-setup squashfs-tools || true
 
@@ -282,56 +314,77 @@ passwd -l root
 
 ssh-keygen -A || true
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
-update-initramfs -u -k all
 EOF
-chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
-echo "  (purgando paquetes Live y regenerando initramfs, ~30-60s...)" | tee -a "$LOG_FILE"
-SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
-rm -f "${TARGET}/tmp/sovr-postinstall.sh"
-unset PASS1 PASS2
+  chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
+  SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
+  rm -f "${TARGET}/tmp/sovr-postinstall.sh"
+  unset PASS1
 
-step_msg "[6/7] Instalando ZFSBootMenu UEFI (doble ruta + fallback Acer InsydeH2O)..."
-mkdir -p "${TARGET}/boot/efi/EFI/SOVR" "${TARGET}/boot/efi/EFI/BOOT"
-cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/SOVR/zfsbootmenu.efi"
-cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/BOOT/BOOTX64.EFI"
+  emit_step 6 82 "Instalando módulos opcionales y regenerando initramfs..."
+  if [ "$INSTALL_VBOX_GUEST" = "true" ]; then
+    install_vbox_guest_from_live
+  fi
+  if [ "$INSTALL_UI" = "true" ]; then
+    if ! chroot "$TARGET" /usr/local/bin/sovr modules install ui >>"$LOG_FILE" 2>&1; then
+      echo "AVISO: No se pudo instalar 'ui' (posible falta de red); ejecuta luego 'sudo sovr modules install ui'." | tee -a "$LOG_FILE"
+    fi
+  fi
+  chroot "$TARGET" update-initramfs -u -k all >>"$LOG_FILE" 2>&1
 
-if [ "$TOPOLOGY" = "mirror" ] && [ "${#EFI_PARTS[@]}" -ge 2 ]; then
-  mkdir -p /mnt/sovr-efi2
-  mount "${EFI_PARTS[1]}" /mnt/sovr-efi2
-  mkdir -p /mnt/sovr-efi2/EFI/SOVR /mnt/sovr-efi2/EFI/BOOT
-  cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/SOVR/zfsbootmenu.efi
-  cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/BOOT/BOOTX64.EFI
-  umount /mnt/sovr-efi2
-  rmdir /mnt/sovr-efi2
+  emit_step 7 92 "Instalando ZFSBootMenu UEFI (doble ruta + fallback)..."
+  mkdir -p "${TARGET}/boot/efi/EFI/SOVR" "${TARGET}/boot/efi/EFI/BOOT"
+  cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/SOVR/zfsbootmenu.efi"
+  cp -f "$ZBM_SRC" "${TARGET}/boot/efi/EFI/BOOT/BOOTX64.EFI"
+
+  if [ "$TOPOLOGY" = "mirror" ] && [ "${#EFI_PARTS[@]}" -ge 2 ]; then
+    mkdir -p /mnt/sovr-efi2
+    mount "${EFI_PARTS[1]}" /mnt/sovr-efi2
+    mkdir -p /mnt/sovr-efi2/EFI/SOVR /mnt/sovr-efi2/EFI/BOOT
+    cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/SOVR/zfsbootmenu.efi
+    cp -f "$ZBM_SRC" /mnt/sovr-efi2/EFI/BOOT/BOOTX64.EFI
+    umount /mnt/sovr-efi2
+    rmdir /mnt/sovr-efi2
+  fi
+
+  local HOST_HEX num
+  HOST_HEX=$(chroot "$TARGET" hostid)
+  while IFS= read -r num; do
+    [ -n "$num" ] && efibootmgr -b "$num" -B >>"$LOG_FILE" 2>&1 || true
+  done < <(efibootmgr 2>/dev/null | awk -F'[* ]' '/SOVR Node OS/{gsub(/^Boot/,"",$1); print $1}')
+
+  efibootmgr --create \
+    --disk "${TARGET_DISKS[0]}" --part 1 \
+    --label "SOVR Node OS" \
+    --loader '\EFI\SOVR\zfsbootmenu.efi' \
+    -u "spl_hostid=${HOST_HEX} zbm.timeout=4 zbm.prefer=zroot" >>"$LOG_FILE" 2>&1 || true
+
+  emit_step 8 100 "Creando entorno espejo A/B (zroot/ROOT/sovr-B) y cerrando pool..."
+  zfs snapshot zroot/ROOT/sovr-A@base-install
+  zfs clone -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A@base-install zroot/ROOT/sovr-B
+
+  mkdir -p "${TARGET}/var/log"
+  cp -f "$LOG_FILE" "${TARGET}/var/log/sovr-install.log" || true
+
+  cleanup_mounts
+  trap - EXIT
+}
+
+if [ "${1:-}" = "--apply" ]; then
+  shift
+  apply_config "${1:-}"
+  exit 0
 fi
 
-HOST_HEX=$(chroot "$TARGET" hostid)
-while IFS= read -r num; do
-  [ -n "$num" ] && efibootmgr -b "$num" -B >>"$LOG_FILE" 2>&1 || true
-done < <(efibootmgr 2>/dev/null | awk -F'[* ]' '/SOVR Node OS/{gsub(/^Boot/,"",$1); print $1}')
+check_prereqs
 
-efibootmgr --create \
-  --disk "${TARGET_DISKS[0]}" --part 1 \
-  --label "SOVR Node OS" \
-  --loader '\EFI\SOVR\zfsbootmenu.efi' \
-  -u "spl_hostid=${HOST_HEX} zbm.timeout=4 zbm.prefer=zroot" >>"$LOG_FILE" 2>&1 || true
+TUI_BIN=""
+for cand in "${SCRIPT_DIR}/sovr-install-tui.py" "/usr/local/lib/sovr/sovr-install-tui.py"; do
+  if [ -f "$cand" ]; then
+    TUI_BIN="$cand"
+    break
+  fi
+done
+[ -n "$TUI_BIN" ] || die "No se encontró sovr-install-tui.py."
 
-step_msg "[7/7] Creando entorno espejo inicial A/B (zroot/ROOT/sovr-B) y cerrando pool..."
-zfs snapshot zroot/ROOT/sovr-A@base-install
-zfs clone -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A@base-install zroot/ROOT/sovr-B
-
-mkdir -p "${TARGET}/var/log"
-cp -f "$LOG_FILE" "${TARGET}/var/log/sovr-install.log" || true
-
-cleanup_mounts
-trap - EXIT
-
-if whiptail --title "$WT_TITLE" --yes-button "Reiniciar ahora" --no-button "Quedarme en Live" --yesno \
-"Instalación completada con éxito en ${TARGET_DISKS[*]}.\n\n\
-• Entorno activo : zroot/ROOT/sovr-A (clon base listo en sovr-B)\n\
-• Gestor UEFI    : ZFSBootMenu en EFI/SOVR y fallback EFI/BOOT/BOOTX64.EFI\n\
-• Usuario admin  : ${ADMIN_USER} (usa 'sudo' para administración)\n\n\
-Recuerda retirar el medio ISO/USB al reiniciar.\n\
-¿Quieres reiniciar ahora?" 16 74; then
-  systemctl reboot
-fi
+export SOVR_INSTALL_APPLY_BIN="${SCRIPT_DIR}/sovr-install"
+exec python3 "$TUI_BIN"

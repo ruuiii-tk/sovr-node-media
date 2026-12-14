@@ -70,6 +70,7 @@ mkdir -p \
   config/bootloaders/grub-pc \
   config/includes.chroot/usr/local/bin \
   config/includes.chroot/usr/local/sbin \
+  config/includes.chroot/usr/local/lib/sovr \
   config/includes.chroot/usr/local/src \
   config/includes.chroot/usr/share/sovr-node \
   config/includes.chroot/etc/systemd/logind.conf.d \
@@ -94,6 +95,7 @@ cp -a "${SCRIPT_DIR}/grub/"*.cfg config/bootloaders/grub-pc/
 # CLI, instalador offline, ZFSBootMenu UEFI y guardián de batería
 install -m 0755 "${NODE_OS_DIR}/cli/sovr" config/includes.chroot/usr/local/bin/sovr
 install -m 0755 "${NODE_OS_DIR}/installer/sovr-install" config/includes.chroot/usr/local/sbin/sovr-install
+install -m 0755 "${NODE_OS_DIR}/installer/sovr-install-tui.py" config/includes.chroot/usr/local/lib/sovr/sovr-install-tui.py
 if [ ! -s "${ZBM_EFI}" ]; then
   echo "Descargando ZFSBootMenu v3.1.0 (linux 6.12)..."
   curl -fL --retry 3 -o "${ZBM_EFI}" "${ZBM_URL}"
@@ -113,17 +115,19 @@ cp -a "${NODE_OS_DIR}/hardening/nftables/nftables.conf" config/includes.chroot/e
 cp -a "${NODE_OS_DIR}/branding/os/os-release" config/includes.chroot/etc/os-release
 cp -a "${NODE_OS_DIR}/branding/os/issue" config/includes.chroot/etc/issue
 cp -a "${NODE_OS_DIR}/branding/os/motd" config/includes.chroot/etc/motd
+cp -a "${NODE_OS_DIR}/branding/os/issue.installed" config/includes.chroot/usr/share/sovr-node/issue.installed
+cp -a "${NODE_OS_DIR}/branding/os/motd.installed" config/includes.chroot/usr/share/sovr-node/motd.installed
 cp -a "${NODE_OS_DIR}/branding/os/initramfs-modules" config/includes.chroot/etc/initramfs-tools/modules
 cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/cockpit/cockpit.conf
 for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.webp" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
 done
 
-# Tema Plymouth sovr-node + extractor UEFI BGRT + unidad systemd outro
+# Tema Plymouth sovr-node + extractor UEFI BGRT
 rsync -a --delete "${NODE_OS_DIR}/branding/plymouth/theme/" config/includes.chroot/usr/share/plymouth/themes/sovr-node/
-cp -a "${NODE_OS_DIR}/branding/plymouth/systemd/sovr-plymouth-outro.service" config/includes.chroot/etc/systemd/system/
 cp -a "${NODE_OS_DIR}/branding/plymouth/bgrt/sovr-bgrt-prep.c" config/includes.chroot/usr/local/src/
 install -m 0755 "${NODE_OS_DIR}/branding/plymouth/bgrt/initramfs-hook-sovr-bgrt" config/includes.chroot/etc/initramfs-tools/hooks/sovr-bgrt
 install -m 0755 "${NODE_OS_DIR}/branding/plymouth/bgrt/initramfs-init-top-sovr-bgrt" config/includes.chroot/etc/initramfs-tools/scripts/init-top/sovr-bgrt

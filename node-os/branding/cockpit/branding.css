@@ -1,65 +1,118 @@
 /* Sovereign UI — Branding adaptable (claro/oscuro) para Cockpit 337 / PatternFly 6 */
 :root {
-  --sovr-bg-dark: #101216;
-  --sovr-surface-dark: #181C23;
-  --sovr-border-dark: #2A313D;
   --sovr-cobalt: #0066CC;
   --sovr-cyan: #0284C7;
-}
-
-#brand {
-  display: inline-block;
-  width: 196px;
-  height: 36px;
-  background-image: url("logo.svg");
-  background-repeat: no-repeat;
-  background-position: left center;
-  background-size: contain;
-  color: transparent !important;
-  font-size: 0 !important;
-}
-
-#brand::before {
-  content: none !important;
-}
-
-body.login-pf #main {
-  border-top: 3px solid var(--sovr-cobalt);
-}
-
-body.login-pf .pf-v6-c-button.pf-m-primary,
-body.login-pf .login-button {
-  background-color: var(--sovr-cobalt) !important;
-  border-color: var(--sovr-cobalt) !important;
-}
-
-body.login-pf .pf-v6-c-button.pf-m-primary:hover,
-body.login-pf .login-button:hover {
-  background-color: var(--sovr-cyan) !important;
-  border-color: var(--sovr-cyan) !important;
+  --sovr-page-bg: #F2F2F2;
+  --sovr-card-bg: #FFFFFF;
+  --sovr-card-border: #D2D2D2;
+  --sovr-card-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --sovr-details-color: #475569;
+  --sovr-input-bg: #FFFFFF;
+  --sovr-input-fg: #151515;
+  --sovr-input-border: #C7C7C7;
+  --sovr-brand-filter: invert(0.92) contrast(1.1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-body-background: var(--sovr-bg-dark);
-    --color-background: var(--sovr-surface-dark);
-    --color-border: var(--sovr-border-dark);
+    --color-body-background: #101216;
+    --color-background: #181C23;
+    --color-border: #2A313D;
     --color-text: #F1F5F9;
     --color-secondary-text: #CBD5E1;
     --color-input: #F8FAFC;
     --color-input-background: #0F141C;
     --color-primary: #38BDF8;
     --color-primary-active: #0284C7;
+    --sovr-page-bg: #101216;
+    --sovr-card-bg: #181C23;
+    --sovr-card-border: #2A313D;
+    --sovr-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --sovr-details-color: #CBD5E1;
+    --sovr-input-bg: #0F141C;
+    --sovr-input-fg: #F8FAFC;
+    --sovr-input-border: #2A313D;
+    --sovr-brand-filter: none;
   }
+}
 
-  body.login-pf {
-    background: var(--sovr-bg-dark) !important;
-  }
+html.pf-v6-theme-dark {
+  --color-body-background: #101216;
+  --color-background: #181C23;
+  --color-border: #2A313D;
+  --color-text: #F1F5F9;
+  --color-secondary-text: #CBD5E1;
+  --color-input: #F8FAFC;
+  --color-input-background: #0F141C;
+  --color-primary: #38BDF8;
+  --color-primary-active: #0284C7;
+  --sovr-page-bg: #101216;
+  --sovr-card-bg: #181C23;
+  --sovr-card-border: #2A313D;
+  --sovr-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --sovr-details-color: #CBD5E1;
+  --sovr-input-bg: #0F141C;
+  --sovr-input-fg: #F8FAFC;
+  --sovr-input-border: #2A313D;
+  --sovr-brand-filter: none;
+}
 
-  body.login-pf #main {
-    background: var(--sovr-surface-dark) !important;
-    border: 1px solid var(--sovr-border-dark) !important;
-    border-top: 3px solid var(--sovr-cobalt) !important;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
-  }
+#badge {
+  display: none !important;
+}
+
+#brand {
+  display: inline-block;
+  width: 240px;
+  height: 76px;
+  background-image: url("sovr-intro.webp");
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: contain;
+  color: transparent !important;
+  font-size: 0 !important;
+  filter: var(--sovr-brand-filter);
+}
+
+#brand::before {
+  content: none !important;
+}
+
+html body.login-pf {
+  background: var(--sovr-page-bg) !important;
+  background-image: none !important;
+}
+
+body.login-pf .container,
+body.login-pf #main {
+  background: var(--sovr-card-bg) !important;
+  border: 1px solid var(--sovr-card-border) !important;
+  border-top: 3px solid var(--sovr-cobalt) !important;
+  box-shadow: var(--sovr-card-shadow) !important;
+}
+
+body.login-pf .details {
+  background: var(--sovr-card-bg) !important;
+  border: 1px solid var(--sovr-card-border) !important;
+  border-top: 1px solid var(--sovr-card-border) !important;
+  color: var(--sovr-details-color) !important;
+}
+
+body.login-pf input.form-control {
+  background: var(--sovr-input-bg) !important;
+  color: var(--sovr-input-fg) !important;
+  border-color: var(--sovr-input-border) !important;
+}
+
+body.login-pf .pf-v6-c-button.pf-m-primary,
+body.login-pf .login-button {
+  background-color: var(--sovr-cobalt) !important;
+  border-color: var(--sovr-cobalt) !important;
+  color: #FFFFFF !important;
+}
+
+body.login-pf .pf-v6-c-button.pf-m-primary:hover,
+body.login-pf .login-button:hover {
+  background-color: var(--sovr-cyan) !important;
+  border-color: var(--sovr-cyan) !important;
 }

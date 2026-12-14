@@ -6,3 +6,4 @@ user-setup
 keyboard-configuration
 squashfs-tools
 whiptail
+python3

@@ -3,7 +3,8 @@ BGRT_X = 0;
 BGRT_Y = 0;
 // SOVR_BGRT_END
 // SOVR Node OS — Plymouth Script (50 Hz nativos)
-// Viewport dinámico para 720p / 1080p / 1440p / 4K / VM sobre negro puro + captura BGRT.
+// Arranque: solo intro debajo del logo UEFI BGRT sin desplazarlo.
+// Apagado/reinicio: solo outro centrada sin BGRT ni texto.
 
 Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
 Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
@@ -12,6 +13,9 @@ INTRO_COUNT = 163;
 OUTRO_COUNT = 65;
 MASTER_W = 1480;
 MASTER_H = 468;
+
+boot_mode = Plymouth.GetMode();
+is_power_mode = (boot_mode == "shutdown" || boot_mode == "reboot");
 
 screen_w = Window.GetWidth();
 screen_h = Window.GetHeight();
@@ -22,25 +26,52 @@ if (target_w < 320) target_w = 320;
 target_h = Math.Int(target_w * MASTER_H / MASTER_W);
 
 logo_x = Math.Int((screen_w - target_w) / 2);
-logo_y = Math.Int(screen_h * 0.48) - Math.Int(target_h / 2);
 
-if (BGRT_PRESENT == 1) {
-  bgrt_img = Image("bgrt.png");
-  bgrt_sprite = Sprite(bgrt_img);
-  bgrt_x = Math.Int((screen_w - bgrt_img.GetWidth()) / 2);
-  bgrt_y = BGRT_Y;
-  max_bgrt_y = Math.Int(screen_h * 0.45) - bgrt_img.GetHeight();
-  if (bgrt_y > max_bgrt_y) bgrt_y = max_bgrt_y;
-  if (bgrt_y < 24) bgrt_y = 24;
-  bgrt_sprite.SetPosition(bgrt_x, bgrt_y, 5);
-  bgrt_bottom = bgrt_y + bgrt_img.GetHeight();
-  logo_y = bgrt_bottom + Math.Int(screen_h * 0.055);
-  max_logo_y = screen_h - target_h - Math.Int(screen_h * 0.08);
-  if (logo_y > max_logo_y) logo_y = max_logo_y;
+if (is_power_mode) {
+  logo_y = Math.Int(screen_h * 0.50) - Math.Int(target_h / 2);
   if (logo_y < 0) logo_y = 0;
+} else {
+  logo_y = Math.Int(screen_h * 0.48) - Math.Int(target_h / 2);
+
+  if (BGRT_PRESENT == 1) {
+    bgrt_img = Image("bgrt.png");
+    bgrt_w = bgrt_img.GetWidth();
+    bgrt_h = bgrt_img.GetHeight();
+    expected_cx = Math.Int((screen_w - bgrt_w) / 2);
+    dx = BGRT_X - expected_cx;
+    if (dx < 0) dx = -dx;
+
+    if (BGRT_X >= 0 && BGRT_Y >= 0 && (BGRT_X + bgrt_w) <= screen_w && (BGRT_Y + bgrt_h) <= screen_h && dx <= 16) {
+      bgrt_x = BGRT_X;
+      bgrt_y = BGRT_Y;
+    } else {
+      bgrt_x = expected_cx;
+      bgrt_y = Math.Int(screen_h * 0.34) - Math.Int(bgrt_h / 2);
+      if (bgrt_y < 32) bgrt_y = 32;
+    }
+
+    bgrt_sprite = Sprite(bgrt_img);
+    bgrt_sprite.SetPosition(bgrt_x, bgrt_y, 5);
+    bgrt_bottom = bgrt_y + bgrt_h;
+
+    avail_h = screen_h - bgrt_bottom - Math.Int(screen_h * 0.14);
+    if (avail_h > 80 && target_h > Math.Int(avail_h * 0.78)) {
+      target_h = Math.Int(avail_h * 0.78);
+      target_w = Math.Int(target_h * MASTER_W / MASTER_H);
+      if (target_w < 240) {
+        target_w = 240;
+        target_h = Math.Int(target_w * MASTER_H / MASTER_W);
+      }
+      logo_x = Math.Int((screen_w - target_w) / 2);
+    }
+
+    logo_y = bgrt_bottom + Math.Int((screen_h - bgrt_bottom - target_h) * 0.38);
+    if (logo_y < bgrt_bottom + 12) logo_y = bgrt_bottom + 12;
+  }
 }
 
 status_y = logo_y + target_h + Math.Int(screen_h * 0.028);
+if (status_y > screen_h - 28) status_y = screen_h - 28;
 
 fun load_scaled(rel_path) {
   img = Image(rel_path);
@@ -50,16 +81,14 @@ fun load_scaled(rel_path) {
   return img;
 }
 
-boot_mode = Plymouth.GetMode();
-is_power_mode = (boot_mode == "shutdown" || boot_mode == "reboot");
-
-if (!is_power_mode) {
+if (is_power_mode) {
+  for (i = 0; i < OUTRO_COUNT; i++) {
+    outro_frames[i] = load_scaled("outro/outro-" + i + ".png");
+  }
+} else {
   for (i = 0; i < INTRO_COUNT; i++) {
     intro_frames[i] = load_scaled("intro/intro-" + i + ".png");
   }
-}
-for (i = 0; i < OUTRO_COUNT; i++) {
-  outro_frames[i] = load_scaled("outro/outro-" + i + ".png");
 }
 
 logo_sprite = Sprite();
@@ -79,7 +108,7 @@ frame_idx = 0;
 outro_idx = 0;
 
 fun set_status_line(raw_text) {
-  if (phase == "outro") return;
+  if (is_power_mode || phase == "outro") return;
   if (!raw_text || raw_text == "") {
     status_sprite.SetOpacity(0);
     return;
@@ -112,7 +141,6 @@ fun refresh_callback() {
       outro_idx++;
     } else {
       logo_sprite.SetOpacity(0);
-      if (BGRT_PRESENT == 1) bgrt_sprite.SetOpacity(0);
     }
   }
 }
@@ -122,14 +150,7 @@ fun status_callback(status) {
 }
 
 fun message_callback(msg) {
-  if (msg == "__SOVR_OUTRO__") {
-    if (phase != "outro") {
-      phase = "outro";
-      outro_idx = 0;
-      status_sprite.SetOpacity(0);
-    }
-    return;
-  }
+  if (msg == "__SOVR_OUTRO__") return;
   set_status_line(msg);
 }
 
@@ -142,11 +163,7 @@ fun password_callback(prompt, bullets) {
 }
 
 fun quit_callback() {
-  if (phase != "outro") {
-    phase = "outro";
-    outro_idx = 0;
-    status_sprite.SetOpacity(0);
-  }
+  if (!is_power_mode) return;
 }
 
 Plymouth.SetRefreshFunction(refresh_callback);

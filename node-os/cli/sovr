@@ -275,12 +275,73 @@ EOF
   cp -f /etc/firefox/policies/policies.json /usr/share/firefox-esr/distribution/policies.json
 }
 
+install_vbox_guest_additions() {
+  local mnt_dir iso_path ver rc=0 from_cd=0
+  mnt_dir=$(mktemp -d /tmp/sovr-vboxga.XXXXXX)
+
+  apt-get update
+  apt-get install -y --no-install-recommends \
+    bzip2 tar perl dkms "linux-headers-$(uname -r)" linux-headers-amd64 build-essential curl ca-certificates || \
+    apt-get install -y --no-install-recommends bzip2 tar perl dkms linux-headers-amd64 build-essential curl ca-certificates
+
+  for dev in /dev/sr0 /dev/sr1; do
+    [ -b "$dev" ] || continue
+    if mount -o ro "$dev" "$mnt_dir" 2>/dev/null; then
+      if [ -f "${mnt_dir}/VBoxLinuxAdditions.run" ]; then
+        from_cd=1
+        break
+      fi
+      umount "$mnt_dir" 2>/dev/null || true
+    fi
+  done
+
+  if [ "$from_cd" -eq 0 ]; then
+    ver=$(curl -fsSL --max-time 15 https://download.virtualbox.org/virtualbox/LATEST-STABLE.TXT 2>/dev/null | tr -d '[:space:]' || true)
+    [ -n "$ver" ] || { rmdir "$mnt_dir" 2>/dev/null || true; err "Sin CD de Guest Additions y no se pudo consultar LATEST-STABLE.TXT (sin red)."; }
+    iso_path="${mnt_dir}.iso"
+    log "Descargando VBoxGuestAdditions_${ver}.iso desde virtualbox.org..."
+    if ! curl -fL --retry 2 --max-time 180 -o "$iso_path" "https://download.virtualbox.org/virtualbox/${ver}/VBoxGuestAdditions_${ver}.iso"; then
+      rm -f "$iso_path"
+      rmdir "$mnt_dir" 2>/dev/null || true
+      err "No se pudo descargar VBoxGuestAdditions_${ver}.iso."
+    fi
+    mount -o loop,ro "$iso_path" "$mnt_dir" || {
+      rm -f "$iso_path"
+      rmdir "$mnt_dir" 2>/dev/null || true
+      err "No se pudo montar ${iso_path}."
+    }
+  fi
+
+  [ -f "${mnt_dir}/VBoxLinuxAdditions.run" ] || {
+    umount "$mnt_dir" 2>/dev/null || true
+    rm -f "${iso_path:-}"
+    rmdir "$mnt_dir" 2>/dev/null || true
+    err "VBoxLinuxAdditions.run no encontrado en el medio."
+  }
+
+  sh "${mnt_dir}/VBoxLinuxAdditions.run" --nox11 || rc=$?
+  umount "$mnt_dir" 2>/dev/null || true
+  rm -f "${iso_path:-}"
+  rmdir "$mnt_dir" 2>/dev/null || true
+
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+    err "VBoxLinuxAdditions.run falló con código ${rc}."
+  fi
+  if ! command -v VBoxService >/dev/null 2>&1 && [ ! -x /usr/sbin/VBoxService ] && ! ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1; then
+    err "No se encontró VBoxService tras instalar Guest Additions."
+  fi
+  systemctl enable --now vboxadd-service.service 2>/dev/null || systemctl enable vboxadd-service.service 2>/dev/null || true
+}
+
 mod_installed() {
   local mod="$1"
   case "$mod" in
     ui)        dpkg -s cage firefox-esr >/dev/null 2>&1 ;;
     tfg-media) dpkg -s wireguard-tools mesa-va-drivers >/dev/null 2>&1 ;;
     cockpit)   systemctl is-enabled --quiet cockpit.socket 2>/dev/null ;;
+    vbox-guest)
+      command -v VBoxService >/dev/null 2>&1 || [ -x /usr/sbin/VBoxService ] || ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1
+      ;;
     *) return 1 ;;
   esac
 }
@@ -290,7 +351,7 @@ cmd_modules() {
   local mod="${2:-}"
   case "$action" in
     list)
-      for m in cockpit ui tfg-media; do
+      for m in cockpit ui tfg-media vbox-guest; do
         if mod_installed "$m"; then
           printf '  [instalado]  %s\n' "$m"
         else
@@ -329,8 +390,13 @@ NFT
           touch "${MODULES_STATE_DIR}/cockpit"
           log "Cockpit activado en :9090."
           ;;
+        vbox-guest)
+          install_vbox_guest_additions
+          touch "${MODULES_STATE_DIR}/vbox-guest"
+          log "VirtualBox Guest Additions instaladas. Reinicia la VM si cambiaste de versión."
+          ;;
         *)
-          err "Módulo desconocido '$mod'. Disponibles: cockpit, ui, tfg-media"
+          err "Módulo desconocido '$mod'. Disponibles: cockpit, ui, tfg-media, vbox-guest"
           ;;
       esac
       ;;
@@ -355,13 +421,19 @@ NFT
           systemctl disable --now cockpit.socket
           rm -f "${MODULES_STATE_DIR}/cockpit"
           ;;
+        vbox-guest)
+          for uninst in /opt/VBoxGuestAdditions-*/uninstall.sh; do
+            [ -x "$uninst" ] && sh "$uninst" || true
+          done
+          rm -f "${MODULES_STATE_DIR}/vbox-guest"
+          ;;
         *)
           err "Módulo desconocido '$mod'."
           ;;
       esac
       ;;
     *)
-      err "Uso: sovr modules <list|install|remove> [cockpit|ui|tfg-media]"
+      err "Uso: sovr modules <list|install|remove> [cockpit|ui|tfg-media|vbox-guest]"
       ;;
   esac
 }
@@ -382,6 +454,9 @@ cmd_ui() {
 
   cat > "${prof}/user.js" <<'JS'
 user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.tabs.warnOnCloseOtherTabs", false);
+user_pref("browser.warnOnQuit", false);
+user_pref("browser.warnOnQuitShortcut", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("toolkit.cosmeticAnimations.enabled", false);
@@ -411,7 +486,15 @@ user_pref("layers.acceleration.disabled", true);
 JS
   fi
 
-  exec cage -s -- firefox-esr --kiosk --profile "$prof" --new-instance "$target_url"
+  local ui_log="${XDG_RUNTIME_DIR}/sovr-ui.log"
+  local rc=0
+  cage -s -- firefox-esr --kiosk --profile "$prof" --new-instance "$target_url" 2>"$ui_log" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    clear 2>/dev/null || true
+  else
+    tail -n 10 "$ui_log" >&2 || true
+    return "$rc"
+  fi
 }
 
 cmd_doctor() {
@@ -446,7 +529,7 @@ Uso: sovr <subcomando> [argumentos]
                             Gestión de entornos de arranque A/B (alias: be)
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
-                            Módulos bajo demanda: cockpit, ui, tfg-media
+                            Módulos bajo demanda: cockpit, ui, tfg-media, vbox-guest
   ui [url]                  Arranca interfaz web kiosco (cage + firefox-esr)
   doctor                    Comprobación rápida de salud, servicios y red
   --version | --help        Muestra versión o esta ayuda
