@@ -221,16 +221,20 @@ unsquashfs -f -d "$TARGET" "$SQUASHFS" >>"$LOG_FILE" 2>&1
 
 mkdir -p "${TARGET}/boot/efi" "${TARGET}/etc/zfs"
 mount "${EFI_PARTS[0]}" "${TARGET}/boot/efi"
-for fs in dev dev/pts proc sys run; do
-  mkdir -p "${TARGET}/${fs}"
-  mount --rbind "/${fs}" "${TARGET}/${fs}"
-  mount --make-rslave "${TARGET}/${fs}"
-done
+mkdir -p "${TARGET}/dev" "${TARGET}/dev/pts" "${TARGET}/proc" "${TARGET}/sys" "${TARGET}/run"
+mount --bind /dev "${TARGET}/dev"
+mount --bind /dev/pts "${TARGET}/dev/pts"
+mount -t proc proc "${TARGET}/proc"
+mount -t sysfs sysfs "${TARGET}/sys"
+mount -t tmpfs tmpfs "${TARGET}/run"
 
 step_msg "[5/7] Configurando sistema, ZFS cachefile, usuario '${ADMIN_USER}' y purga Live..."
-zgenhostid -f "${TARGET}/etc/hostid"
-zpool set cachefile=/etc/zfs/zpool.cache zroot
-cp -f /etc/zfs/zpool.cache "${TARGET}/etc/zfs/zpool.cache"
+zgenhostid -f -o "${TARGET}/etc/hostid"
+mkdir -p /etc/zfs "${TARGET}/etc/zfs"
+zpool set cachefile=/etc/zfs/zpool.cache zroot >>"$LOG_FILE" 2>&1 || true
+if [ -f /etc/zfs/zpool.cache ]; then
+  cp -f /etc/zfs/zpool.cache "${TARGET}/etc/zfs/zpool.cache"
+fi
 
 EFI_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
 cat > "${TARGET}/etc/fstab" <<EOF
@@ -265,7 +269,6 @@ export DEBIAN_FRONTEND=noninteractive
 rm -rf /etc/systemd/system/getty@tty1.service.d/live-config* /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>/dev/null || true
 
 apt-get purge -y live-boot live-boot-initramfs-tools live-config live-config-systemd live-tools user-setup squashfs-tools || true
-apt-get autoremove -y || true
 
 if [ -f /etc/locale.gen ]; then
   sed -i 's/^# *${SYS_LOCALE}/${SYS_LOCALE}/' /etc/locale.gen
@@ -280,10 +283,11 @@ fi
 printf '%s:%s\n' "${ADMIN_USER}" "\${SOVR_ADMIN_PASS}" | chpasswd
 passwd -l root
 
-systemctl enable zfs.target zfs-import-cache.service zfs-mount.service zfs-import.target || true
+systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
 update-initramfs -u -k all
 EOF
 chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
+echo "  (purgando paquetes Live y regenerando initramfs, ~30-60s...)" | tee -a "$LOG_FILE"
 SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
 rm -f "${TARGET}/tmp/sovr-postinstall.sh"
 unset PASS1 PASS2
