@@ -26,6 +26,7 @@ if [ -f /etc/locale.gen ]; then
 fi
 
 rm -f /etc/update-motd.d/10-uname 2>/dev/null || true
+rm -f /etc/issue.d/cockpit.issue /etc/motd.d/cockpit 2>/dev/null || true
 
 # Asegurar que los permisos de scripts locales son correctos
 chmod 0755 /usr/local/bin/sovr 2>/dev/null || true

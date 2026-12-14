@@ -1,4 +1,7 @@
 live-boot
 live-config
 live-config-systemd
+live-tools
+user-setup
+keyboard-configuration
 whiptail
