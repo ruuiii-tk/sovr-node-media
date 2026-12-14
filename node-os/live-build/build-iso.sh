@@ -22,12 +22,20 @@ esac
 
 command -v lb >/dev/null 2>&1 || { echo "ERROR: live-build (lb) no instalado." >&2; exit 1; }
 
+CACHE_SAVE="${SCRIPT_DIR}/.lb-cache-saved"
 echo "=== [1/4] Preparando directorio limpio de compilación: ${WORK_DIR} ==="
 if [ -d "${WORK_DIR}/chroot/proc" ]; then
   umount -lf "${WORK_DIR}/chroot/"{proc,sys,dev/pts,dev} 2>/dev/null || true
 fi
+if [ -d "${WORK_DIR}/cache" ]; then
+  rm -rf "${CACHE_SAVE}"
+  mv "${WORK_DIR}/cache" "${CACHE_SAVE}"
+fi
 rm -rf "${WORK_DIR}"
 mkdir -p "${WORK_DIR}" "${OUT_DIR}"
+if [ -d "${CACHE_SAVE}" ]; then
+  mv "${CACHE_SAVE}" "${WORK_DIR}/cache"
+fi
 cd "${WORK_DIR}"
 
 echo "=== [2/4] Configurando Debian 13 (trixie) minimal con live-build ==="
@@ -49,7 +57,7 @@ lb config \
   --iso-application "SOVR Node OS 1.0" \
   --iso-publisher "SOVR Systems" \
   --iso-volume "SOVR_NODE_OS" \
-  --bootappend-live "boot=live components quiet splash loglevel=3 consoleblank=60 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
+  --bootappend-live "boot=live components quiet splash loglevel=3 consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
 
 echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, hardening y branding ==="
 mkdir -p \
@@ -58,11 +66,13 @@ mkdir -p \
   config/bootloaders/grub-pc \
   config/includes.chroot/usr/local/bin \
   config/includes.chroot/usr/local/sbin \
+  config/includes.chroot/usr/local/src \
   config/includes.chroot/etc/systemd/logind.conf.d \
   config/includes.chroot/etc/sysctl.d \
   config/includes.chroot/etc/modprobe.d \
   config/includes.chroot/etc/nftables.d \
-  config/includes.chroot/etc/initramfs-tools \
+  config/includes.chroot/etc/initramfs-tools/hooks \
+  config/includes.chroot/etc/initramfs-tools/scripts/init-top \
   config/includes.chroot/etc/cockpit \
   config/includes.chroot/usr/share/cockpit/branding/default \
   config/includes.chroot/usr/share/plymouth/themes/sovr-node \
@@ -96,9 +106,12 @@ cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/
 cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" config/includes.chroot/usr/share/cockpit/branding/default/
 cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" config/includes.chroot/usr/share/cockpit/branding/default/
 
-# Tema Plymouth sovr-node + unidad systemd outro
+# Tema Plymouth sovr-node + extractor UEFI BGRT + unidad systemd outro
 rsync -a --delete "${NODE_OS_DIR}/branding/plymouth/theme/" config/includes.chroot/usr/share/plymouth/themes/sovr-node/
 cp -a "${NODE_OS_DIR}/branding/plymouth/systemd/sovr-plymouth-outro.service" config/includes.chroot/etc/systemd/system/
+cp -a "${NODE_OS_DIR}/branding/plymouth/bgrt/sovr-bgrt-prep.c" config/includes.chroot/usr/local/src/
+install -m 0755 "${NODE_OS_DIR}/branding/plymouth/bgrt/initramfs-hook-sovr-bgrt" config/includes.chroot/etc/initramfs-tools/hooks/sovr-bgrt
+install -m 0755 "${NODE_OS_DIR}/branding/plymouth/bgrt/initramfs-init-top-sovr-bgrt" config/includes.chroot/etc/initramfs-tools/scripts/init-top/sovr-bgrt
 
 echo "=== [4/4] Compilando ISO con lb build ==="
 lb build 2>&1 | tee "${WORK_DIR}/build.log"

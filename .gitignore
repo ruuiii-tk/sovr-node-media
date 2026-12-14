@@ -27,6 +27,7 @@ node-os/live-build/cache/
 node-os/live-build/chroot/
 node-os/live-build/binary/
 node-os/live-build/work/
+node-os/live-build/.lb-cache-saved/
 node-os/branding/plymouth/raw/
 
 # Java / Maven / IDEs

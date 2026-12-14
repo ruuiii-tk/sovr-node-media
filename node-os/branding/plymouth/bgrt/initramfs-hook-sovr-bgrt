@@ -1,0 +1,11 @@
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in
+  prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+if [ -x /usr/libexec/sovr-bgrt-prep ]; then
+  copy_exec /usr/libexec/sovr-bgrt-prep
+fi

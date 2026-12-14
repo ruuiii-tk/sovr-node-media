@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
 
-echo "[hook] Activando tema Plymouth sovr-node y regenerando initramfs..."
+echo "[hook] Compilando extractor BGRT, activando tema Plymouth sovr-node y regenerando initramfs..."
+
+if [ -f /usr/local/src/sovr-bgrt-prep.c ]; then
+  mkdir -p /usr/libexec
+  gcc -O2 -Wall -Wextra -s /usr/local/src/sovr-bgrt-prep.c -lpng -o /usr/libexec/sovr-bgrt-prep
+  chmod 0755 /usr/libexec/sovr-bgrt-prep
+fi
+
+chmod 0755 /etc/initramfs-tools/hooks/sovr-bgrt 2>/dev/null || true
+chmod 0755 /etc/initramfs-tools/scripts/init-top/sovr-bgrt 2>/dev/null || true
 
 if command -v plymouth-set-default-theme >/dev/null 2>&1; then
   plymouth-set-default-theme sovr-node

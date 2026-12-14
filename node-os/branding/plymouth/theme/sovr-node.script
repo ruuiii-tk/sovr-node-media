@@ -1,25 +1,41 @@
+BGRT_PRESENT = 0;
+BGRT_X = 0;
+BGRT_Y = 0;
+// SOVR_BGRT_END
 // SOVR Node OS — Plymouth Script (50 Hz nativos)
-// Viewport dinámico para 720p / 1080p / 1440p / 4K / VM sobre negro puro.
+// Viewport dinámico para 720p / 1080p / 1440p / 4K / VM sobre negro puro + captura BGRT.
 
 Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
 Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
 
 INTRO_COUNT = 163;
 OUTRO_COUNT = 65;
-MASTER_W = 1120;
-MASTER_H = 354;
+MASTER_W = 1480;
+MASTER_H = 468;
 
 screen_w = Window.GetWidth();
 screen_h = Window.GetHeight();
 
-target_w = Math.Int(screen_w * 0.29);
+target_w = Math.Int(screen_w * 0.42);
 if (target_w > MASTER_W) target_w = MASTER_W;
-if (target_w < 240) target_w = 240;
+if (target_w < 320) target_w = 320;
 target_h = Math.Int(target_w * MASTER_H / MASTER_W);
 
 logo_x = Math.Int((screen_w - target_w) / 2);
-logo_y = Math.Int(screen_h * 0.72) - Math.Int(target_h / 2);
-status_y = logo_y + target_h + Math.Int(screen_h * 0.032);
+logo_y = Math.Int(screen_h * 0.48) - Math.Int(target_h / 2);
+
+if (BGRT_PRESENT == 1) {
+  bgrt_img = Image("bgrt.png");
+  bgrt_sprite = Sprite(bgrt_img);
+  bgrt_sprite.SetPosition(BGRT_X, BGRT_Y, 5);
+  bgrt_bottom = BGRT_Y + bgrt_img.GetHeight();
+  logo_y = bgrt_bottom + Math.Int(screen_h * 0.055);
+  max_logo_y = screen_h - target_h - Math.Int(screen_h * 0.08);
+  if (logo_y > max_logo_y) logo_y = max_logo_y;
+  if (logo_y < 0) logo_y = 0;
+}
+
+status_y = logo_y + target_h + Math.Int(screen_h * 0.028);
 
 fun load_scaled(rel_path) {
   img = Image(rel_path);
@@ -53,7 +69,7 @@ fun set_status_line(raw_text) {
     status_sprite.SetOpacity(0);
     return;
   }
-  clean = raw_text;
+  clean = String(raw_text);
   if (clean.Length() > 72) {
     clean = clean.SubString(0, 69) + "...";
   }
@@ -81,6 +97,7 @@ fun refresh_callback() {
       outro_idx++;
     } else {
       logo_sprite.SetOpacity(0);
+      if (BGRT_PRESENT == 1) bgrt_sprite.SetOpacity(0);
     }
   }
 }
@@ -104,7 +121,7 @@ fun message_callback(msg) {
 fun password_callback(prompt, bullets) {
   dots = "";
   for (i = 0; i < bullets; i++) {
-    dots = dots + "•";
+    dots = dots + "*";
   }
   set_status_line(prompt + " " + dots);
 }

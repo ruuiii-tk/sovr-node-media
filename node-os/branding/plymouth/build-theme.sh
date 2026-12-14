@@ -8,8 +8,8 @@ OUTRO_DIR="${RAW_BASE}/final"
 THEME_DIR="${SCRIPT_DIR}/theme"
 PLYMOUTH_SCRIPT="${THEME_DIR}/sovr-node.script"
 
-TARGET_W=1120
-TARGET_H=354
+TARGET_W=1480
+TARGET_H=468
 
 if command -v ffmpeg >/dev/null 2>&1; then
   FFMPEG="$(command -v ffmpeg)"
