@@ -250,13 +250,14 @@ EXT
 }
 
 write_firefox_policies() {
-  mkdir -p /etc/firefox-esr/policies
+  mkdir -p /etc/firefox/policies /usr/share/firefox-esr/distribution
+  rm -f /etc/firefox-esr/policies/policies.json
   local ca_block=""
   if [ -f /etc/sovr/pki/sovr-local-ca.crt ]; then
     ca_block=',
     "Certificates": { "Install": ["/etc/sovr/pki/sovr-local-ca.crt"] }'
   fi
-  cat > /etc/firefox-esr/policies/policies.json <<EOF
+  cat > /etc/firefox/policies/policies.json <<EOF
 {
   "policies": {
     "DisableTelemetry": true,
@@ -271,6 +272,7 @@ write_firefox_policies() {
   }
 }
 EOF
+  cp -f /etc/firefox/policies/policies.json /usr/share/firefox-esr/distribution/policies.json
 }
 
 mod_installed() {
@@ -338,7 +340,10 @@ NFT
         ui)
           apt-get purge -y cage firefox-esr || true
           apt-get autoremove -y
-          rm -f "${MODULES_STATE_DIR}/ui" /etc/firefox-esr/policies/policies.json
+          rm -f "${MODULES_STATE_DIR}/ui" \
+            /etc/firefox/policies/policies.json \
+            /usr/share/firefox-esr/distribution/policies.json \
+            /etc/firefox-esr/policies/policies.json
           ;;
         tfg-media)
           rm -f /etc/nftables.d/20-tfg-media.nft "${MODULES_STATE_DIR}/tfg-media"
@@ -389,6 +394,9 @@ user_pref("browser.newtabpage.activity-stream.feeds.topsites", false);
 user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
 user_pref("datareporting.healthreport.uploadEnabled", false);
 user_pref("app.normandy.enabled", false);
+user_pref("layout.css.prefers-color-scheme.content-override", 0);
+user_pref("intl.accept_languages", "es-ES, es, en-US, en");
+user_pref("browser.startup.homepage_override.mstone", "ignore");
 JS
 
   if systemd-detect-virt --quiet 2>/dev/null; then
