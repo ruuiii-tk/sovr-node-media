@@ -248,8 +248,7 @@ cmd_modules() {
       case "$mod" in
         ui)
           apt-get update
-          apt-get install -y --no-install-recommends cage firefox-esr seatd fonts-dejavu-core libgl1-mesa-dri
-          systemctl enable --now seatd || true
+          apt-get install -y --no-install-recommends cage firefox-esr fonts-dejavu-core libgl1-mesa-dri
           systemctl start cockpit.socket || true
           command -v remotectl >/dev/null 2>&1 && remotectl certificate --ensure || true
           write_firefox_policies
@@ -314,11 +313,12 @@ cmd_ui() {
     err "El módulo gráfico mínimo no está instalado. Instálalo con: sudo sovr modules install ui"
   fi
   export MOZ_ENABLE_WAYLAND=1
+  export LIBSEAT_BACKEND=logind
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 0700 "$XDG_RUNTIME_DIR"
 
-  local prof="/tmp/sovr-ui-profile-$(id -u)"
+  local prof="${HOME}/.mozilla/firefox/sovr-ui"
   rm -rf "$prof"
   mkdir -p "$prof"
 

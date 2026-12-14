@@ -60,7 +60,7 @@ lb config \
   --iso-application "SOVR Node OS 1.0" \
   --iso-publisher "SOVR Systems" \
   --iso-volume "SOVR_NODE_OS" \
-  --bootappend-live "boot=live components quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
+  --bootappend-live "boot=live components noprompt quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
 
 echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, instalador, hardening y branding ==="
 mkdir -p \

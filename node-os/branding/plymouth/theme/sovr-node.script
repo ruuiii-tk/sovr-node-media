@@ -50,8 +50,13 @@ fun load_scaled(rel_path) {
   return img;
 }
 
-for (i = 0; i < INTRO_COUNT; i++) {
-  intro_frames[i] = load_scaled("intro/intro-" + i + ".png");
+boot_mode = Plymouth.GetMode();
+is_power_mode = (boot_mode == "shutdown" || boot_mode == "reboot");
+
+if (!is_power_mode) {
+  for (i = 0; i < INTRO_COUNT; i++) {
+    intro_frames[i] = load_scaled("intro/intro-" + i + ".png");
+  }
 }
 for (i = 0; i < OUTRO_COUNT; i++) {
   outro_frames[i] = load_scaled("outro/outro-" + i + ".png");
@@ -59,12 +64,17 @@ for (i = 0; i < OUTRO_COUNT; i++) {
 
 logo_sprite = Sprite();
 logo_sprite.SetPosition(logo_x, logo_y, 10);
-logo_sprite.SetImage(intro_frames[0]);
 
 status_sprite = Sprite();
 status_sprite.SetOpacity(0);
 
-phase = "intro";
+if (is_power_mode) {
+  phase = "outro";
+  logo_sprite.SetImage(outro_frames[0]);
+} else {
+  phase = "intro";
+  logo_sprite.SetImage(intro_frames[0]);
+}
 frame_idx = 0;
 outro_idx = 0;
 
