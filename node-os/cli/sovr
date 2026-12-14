@@ -202,11 +202,12 @@ ensure_cockpit_local_ca() {
   local ca_key="${pki_dir}/sovr-local-ca.key"
   local ca_crt="${pki_dir}/sovr-local-ca.crt"
   local ws_cert="/etc/cockpit/ws-certs.d/50-sovr-local.cert"
+  local ws_key="/etc/cockpit/ws-certs.d/50-sovr-local.key"
   local host_name
   host_name=$(hostname 2>/dev/null || echo "sovr-node")
 
-  mkdir -p "$pki_dir" /etc/cockpit/ws-certs.d
-  chmod 0700 "$pki_dir"
+  mkdir -p "$pki_dir" /etc/cockpit/ws-certs.d /usr/local/share/ca-certificates
+  chmod 0755 "$pki_dir"
 
   if [ ! -f "$ca_key" ] || [ ! -f "$ca_crt" ]; then
     openssl genrsa -out "$ca_key" 2048 2>/dev/null
@@ -217,6 +218,12 @@ ensure_cockpit_local_ca() {
       -addext "keyUsage=critical,keyCertSign,cRLSign" \
       -out "$ca_crt" 2>/dev/null
   fi
+  chmod 0600 "$ca_key"
+  chmod 0644 "$ca_crt"
+
+  cp -f "$ca_crt" /usr/local/share/ca-certificates/sovr-local-ca.crt
+  chmod 0644 /usr/local/share/ca-certificates/sovr-local-ca.crt
+  update-ca-certificates >/dev/null 2>&1 || true
 
   local tmp_dir
   tmp_dir=$(mktemp -d)
@@ -233,9 +240,11 @@ EXT
   openssl x509 -req -in "${tmp_dir}/srv.csr" -CA "$ca_crt" -CAkey "$ca_key" -CAcreateserial \
     -out "${tmp_dir}/srv.crt" -days 825 -sha256 -extfile "${tmp_dir}/ext.cnf" 2>/dev/null
 
-  cat "${tmp_dir}/srv.crt" "$ca_crt" "${tmp_dir}/srv.key" > "$ws_cert"
-  chmod 0640 "$ws_cert"
-  chgrp cockpit-ws "$ws_cert" 2>/dev/null || true
+  cat "${tmp_dir}/srv.crt" "$ca_crt" > "$ws_cert"
+  chmod 0644 "$ws_cert"
+  cp -f "${tmp_dir}/srv.key" "$ws_key"
+  chmod 0640 "$ws_key"
+  chgrp cockpit-ws "$ws_key" 2>/dev/null || true
   rm -rf "$tmp_dir" "${pki_dir}/sovr-local-ca.srl"
   systemctl try-restart cockpit.service 2>/dev/null || true
 }
@@ -257,7 +266,8 @@ write_firefox_policies() {
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "DontCheckDefaultBrowser": true,
-    "OfferToSaveLogins": false${ca_block}
+    "OfferToSaveLogins": false,
+    "ImportEnterpriseRoots": true${ca_block}
   }
 }
 EOF
@@ -363,19 +373,33 @@ cmd_ui() {
   chmod 0700 "$XDG_RUNTIME_DIR"
 
   local prof="${HOME}/.mozilla/firefox/sovr-ui"
-  rm -rf "$prof"
   mkdir -p "$prof"
+
+  cat > "${prof}/user.js" <<'JS'
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("toolkit.cosmeticAnimations.enabled", false);
+user_pref("ui.prefersReducedMotion", 1);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);
+user_pref("browser.safebrowsing.malware.enabled", false);
+user_pref("browser.safebrowsing.phishing.enabled", false);
+user_pref("browser.newtabpage.activity-stream.feeds.topsites", false);
+user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("app.normandy.enabled", false);
+JS
 
   if systemd-detect-virt --quiet 2>/dev/null; then
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
-    cat > "${prof}/user.js" <<'JS'
+    export WLR_DRM_NO_ATOMIC=1
+    cat >> "${prof}/user.js" <<'JS'
 user_pref("gfx.webrender.software", true);
 user_pref("gfx.webrender.software.opengl", false);
 user_pref("widget.dmabuf.force-enabled", false);
 user_pref("layers.acceleration.disabled", true);
-user_pref("browser.tabs.warnOnClose", false);
-user_pref("browser.shell.checkDefaultBrowser", false);
 JS
   fi
 
