@@ -60,7 +60,7 @@ lb config \
   --iso-application "SOVR Node OS 1.0" \
   --iso-publisher "SOVR Systems" \
   --iso-volume "SOVR_NODE_OS" \
-  --bootappend-live "boot=live components noprompt quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
+  --bootappend-live "boot=live components noprompt quiet splash loglevel=3 apparmor=1 security=apparmor init_on_alloc=1 slab_nomerge randomize_kstack_offset=on vsyscall=none pti=on consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
 
 echo "=== [3/4] Inyectando listas de paquetes, CLI sovr, instalador, hardening y branding ==="
 mkdir -p \
@@ -74,9 +74,13 @@ mkdir -p \
   config/includes.chroot/usr/local/src \
   config/includes.chroot/usr/share/sovr-node \
   config/includes.chroot/etc/systemd/logind.conf.d \
+  config/includes.chroot/etc/systemd/coredump.conf.d \
   config/includes.chroot/etc/sysctl.d \
   config/includes.chroot/etc/modprobe.d \
   config/includes.chroot/etc/nftables.d \
+  config/includes.chroot/etc/ssh/sshd_config.d \
+  config/includes.chroot/etc/fail2ban/jail.d \
+  config/includes.chroot/etc/security/limits.d \
   config/includes.chroot/etc/initramfs-tools/hooks \
   config/includes.chroot/etc/initramfs-tools/scripts/init-top \
   config/includes.chroot/etc/cockpit \
@@ -106,9 +110,13 @@ cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.service config/includes.chroot/
 cp -a "${NODE_OS_DIR}/hardening/battery-guard/"*.timer config/includes.chroot/etc/systemd/system/
 
 # Hardening y tuning hardware bare metal
-cp -a "${NODE_OS_DIR}/hardening/logind.conf.d/sovr-server.conf" config/includes.chroot/etc/systemd/logind.conf.d/
-cp -a "${NODE_OS_DIR}/hardening/sysctl.d/90-sovr-rootless.conf" config/includes.chroot/etc/sysctl.d/
-cp -a "${NODE_OS_DIR}/hardening/modprobe.d/sovr-zfs.conf" config/includes.chroot/etc/modprobe.d/
+cp -a "${NODE_OS_DIR}/hardening/logind.conf.d/"*.conf config/includes.chroot/etc/systemd/logind.conf.d/
+cp -a "${NODE_OS_DIR}/hardening/coredump/"*.conf config/includes.chroot/etc/systemd/coredump.conf.d/
+cp -a "${NODE_OS_DIR}/hardening/sysctl.d/"*.conf config/includes.chroot/etc/sysctl.d/
+cp -a "${NODE_OS_DIR}/hardening/modprobe.d/"*.conf config/includes.chroot/etc/modprobe.d/
+cp -a "${NODE_OS_DIR}/hardening/ssh/"*.conf config/includes.chroot/etc/ssh/sshd_config.d/
+cp -a "${NODE_OS_DIR}/hardening/fail2ban/sovr.local" config/includes.chroot/etc/fail2ban/jail.d/
+cp -a "${NODE_OS_DIR}/hardening/limits/"*.conf config/includes.chroot/etc/security/limits.d/
 cp -a "${NODE_OS_DIR}/hardening/nftables/nftables.conf" config/includes.chroot/etc/nftables.conf
 
 # Branding OS y Cockpit
@@ -123,6 +131,7 @@ for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.ico" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.webp" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
 done
 

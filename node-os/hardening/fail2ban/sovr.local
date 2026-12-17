@@ -1,0 +1,12 @@
+# Fail2Ban integrado con journald (systemd) y nftables nativo en Debian 13
+[DEFAULT]
+backend = systemd
+banaction = nftables-multiport
+banaction_allports = nftables-allports
+bantime = 1h
+findtime = 10m
+maxretry = 5
+
+[sshd]
+enabled = true
+mode = aggressive

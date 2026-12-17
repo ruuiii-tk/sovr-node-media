@@ -26,3 +26,5 @@ cockpit-system
 cockpit-networkmanager
 cockpit-storaged
 cockpit-podman
+avahi-daemon
+libnss-mdns

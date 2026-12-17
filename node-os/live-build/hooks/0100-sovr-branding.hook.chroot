@@ -40,3 +40,4 @@ systemctl enable nftables.service || true
 systemctl enable apparmor.service || true
 systemctl enable fail2ban.service || true
 systemctl enable sovr-battery-guard.timer || true
+systemctl enable avahi-daemon.service || true

@@ -226,17 +226,23 @@ ensure_cockpit_local_ca() {
   chmod 0644 /usr/local/share/ca-certificates/sovr-local-ca.crt
   update-ca-certificates >/dev/null 2>&1 || true
 
+  local san="DNS:localhost,DNS:${host_name},DNS:${host_name}.local,IP:127.0.0.1"
+  local ip_addr
+  while IFS= read -r ip_addr; do
+    [ -n "$ip_addr" ] && san="${san},IP:${ip_addr}"
+  done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u)
+
   local tmp_dir
   tmp_dir=$(mktemp -d)
   openssl genrsa -out "${tmp_dir}/srv.key" 2048 2>/dev/null
   openssl req -new -key "${tmp_dir}/srv.key" -subj "/CN=${host_name}" \
-    -addext "subjectAltName=DNS:localhost,DNS:${host_name},IP:127.0.0.1" \
+    -addext "subjectAltName=${san}" \
     -out "${tmp_dir}/srv.csr" 2>/dev/null
   cat > "${tmp_dir}/ext.cnf" <<EXT
 basicConstraints=CA:FALSE
 keyUsage=digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:localhost,DNS:${host_name},IP:127.0.0.1
+subjectAltName=${san}
 EXT
   openssl x509 -req -in "${tmp_dir}/srv.csr" -CA "$ca_crt" -CAkey "$ca_key" -CAcreateserial \
     -out "${tmp_dir}/srv.crt" -days 825 -sha256 -extfile "${tmp_dir}/ext.cnf" 2>/dev/null
@@ -331,24 +337,7 @@ install_vbox_guest_additions() {
   if ! command -v VBoxService >/dev/null 2>&1 && [ ! -x /usr/sbin/VBoxService ] && ! ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1; then
     err "No se encontró VBoxService tras instalar Guest Additions."
   fi
-  cat > /etc/systemd/system/sovr-vbox-drm.service <<'UNIT'
-[Unit]
-Description=SOVR VirtualBox DRM Auto-Resize Client
-ConditionPathExists=/dev/vboxguest
-After=vboxadd-service.service systemd-udevd.service
-
-[Service]
-Type=simple
-ExecStart=/bin/sh -c 'for b in /usr/bin/VBoxDRMClient /opt/VBoxGuestAdditions-*/bin/VBoxDRMClient; do [ -x "$b" ] && exec "$b"; done; exec /usr/bin/VBoxClient --vmsvga -f'
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  systemctl daemon-reload 2>/dev/null || true
   systemctl enable --now vboxadd-service.service 2>/dev/null || systemctl enable vboxadd-service.service 2>/dev/null || true
-  systemctl enable --now sovr-vbox-drm.service 2>/dev/null || systemctl enable sovr-vbox-drm.service 2>/dev/null || true
 }
 
 mod_installed() {

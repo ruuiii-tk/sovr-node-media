@@ -126,23 +126,7 @@ sh /mnt/vboxga/VBoxLinuxAdditions.run </dev/null || rc=$?
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
   exit "$rc"
 fi
-cat > /etc/systemd/system/sovr-vbox-drm.service <<'UNIT'
-[Unit]
-Description=SOVR VirtualBox DRM Auto-Resize Client
-ConditionPathExists=/dev/vboxguest
-After=vboxadd-service.service systemd-udevd.service
-
-[Service]
-Type=simple
-ExecStart=/bin/sh -c 'for b in /usr/bin/VBoxDRMClient /opt/VBoxGuestAdditions-*/bin/VBoxDRMClient; do [ -x "$b" ] && exec "$b"; done; exec /usr/bin/VBoxClient --vmsvga -f'
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-UNIT
 systemctl enable vboxadd-service.service 2>/dev/null || true
-systemctl enable sovr-vbox-drm.service 2>/dev/null || true
 mkdir -p /var/lib/sovr/modules
 touch /var/lib/sovr/modules/vbox-guest
 EOF
@@ -238,7 +222,7 @@ PY
 
   zfs create -o mountpoint=none -o canmount=off \
     -o org.zfsbootmenu:rootprefix="root=ZFS=" \
-    -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor consoleblank=300" \
+    -o org.zfsbootmenu:commandline="quiet splash loglevel=3 apparmor=1 security=apparmor init_on_alloc=1 slab_nomerge randomize_kstack_offset=on vsyscall=none pti=on consoleblank=300" \
     zroot/ROOT
   zfs create -o mountpoint=/ -o canmount=noauto zroot/ROOT/sovr-A
   zpool set bootfs=zroot/ROOT/sovr-A zroot
