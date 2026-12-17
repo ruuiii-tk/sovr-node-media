@@ -15,6 +15,9 @@ lm-sensors
 nftables
 apparmor
 apparmor-utils
+apparmor-profiles
+apparmor-profiles-extra
+apt-listchanges
 fail2ban
 lynis
 podman

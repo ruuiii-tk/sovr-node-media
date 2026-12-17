@@ -375,6 +375,9 @@ class InstallerApp:
             "net_dns": "1.1.1.1 8.8.8.8",
             "topology": "single",
             "disks": [self.disks[0]["path"]] if self.disks else [],
+            "encrypt_zfs": False,
+            "zfs_passphrase": "",
+            "zfs_passphrase2": "",
             "hostname": "sovr-node",
             "admin_user": "sovr",
             "password": "",
@@ -665,7 +668,7 @@ class InstallerApp:
         err_msg = ""
         while True:
             self.disks = self.disks or list_target_disks()
-            top, left, _, width = draw_chrome(self.stdscr, 3, self.hw_badge, "[↑/↓] Mover   [Espacio] Elegir disco   [Enter] Siguiente   [Esc] Atrás")
+            top, left, _, width = draw_chrome(self.stdscr, 3, self.hw_badge, "[↑/↓] Mover   [Espacio] Elegir/Cifrar   [Enter] Editar/Siguiente   [Esc] Atrás")
             y = self.draw_section_title(top, left, width, "Almacenamiento OpenZFS", "Pool zroot con entornos A/B (zstd, ashift=12, autotrim=on)")
 
             topo_txt = "1 disco (single)" if self.cfg["topology"] == "single" else "2 discos en Mirror RAID-1 (redundancia)"
@@ -692,7 +695,42 @@ class InstallerApp:
                     y += 1
                 y += 1
 
-            btn_idx = len(self.disks) + 1
+            enc_idx = len(self.disks) + 1
+            enc_on = bool(self.cfg.get("encrypt_zfs"))
+            enc_mk = "[x]" if enc_on else "[ ]"
+            sel_enc = row == enc_idx
+            safe_add(
+                self.stdscr, y, left,
+                f"{'▶ ' if sel_enc else '  '}{enc_mk} Cifrado nativo OpenZFS (AES-256-GCM · PBKDF2 500k)",
+                curses.color_pair(Colors.SELECTED if sel_enc else (Colors.OK if enc_on else Colors.SIDEBAR_PEND)) | (curses.A_BOLD if sel_enc or enc_on else 0),
+            )
+            y += 1
+
+            pw1_y = pw2_y = -1
+            if enc_on:
+                pw1_idx = enc_idx + 1
+                pw2_idx = enc_idx + 2
+                btn_idx = enc_idx + 3
+                p1_show = "*" * len(self.cfg["zfs_passphrase"])
+                p2_show = "*" * len(self.cfg["zfs_passphrase2"])
+                pw1_y = y + 1
+                pw2_y = y + 2
+                safe_add(
+                    self.stdscr, pw1_y, left,
+                    f"{'▶ ' if row == pw1_idx else '  '}  Frase de paso ZFS   :  [{p1_show:<26}]",
+                    curses.color_pair(Colors.SELECTED if row == pw1_idx else Colors.SIDEBAR_PEND) | (curses.A_BOLD if row == pw1_idx else 0),
+                )
+                safe_add(
+                    self.stdscr, pw2_y, left,
+                    f"{'▶ ' if row == pw2_idx else '  '}  Repite frase ZFS      :  [{p2_show:<26}]",
+                    curses.color_pair(Colors.SELECTED if row == pw2_idx else Colors.SIDEBAR_PEND) | (curses.A_BOLD if row == pw2_idx else 0),
+                )
+                y += 4
+            else:
+                pw1_idx = pw2_idx = -1
+                btn_idx = enc_idx + 1
+                y += 1
+
             row = min(row, btn_idx)
             safe_add(self.stdscr, y, left, " [ Continuar ] ", curses.color_pair(Colors.SELECTED if row == btn_idx else Colors.ACCENT) | curses.A_BOLD)
             if err_msg:
@@ -719,8 +757,24 @@ class InstallerApp:
                     elif len(self.cfg["disks"]) < 2:
                         self.cfg["disks"].append(dpath)
                 err_msg = ""
+            elif ch in (ord(" "), 10, 13, curses.KEY_ENTER) and row == enc_idx:
+                self.cfg["encrypt_zfs"] = not enc_on
+                if not self.cfg["encrypt_zfs"]:
+                    self.cfg["zfs_passphrase"] = ""
+                    self.cfg["zfs_passphrase2"] = ""
+                elif ch in (10, 13, curses.KEY_ENTER):
+                    row = enc_idx + 1
+                err_msg = ""
             elif ch in (10, 13, curses.KEY_ENTER):
-                if row < btn_idx and self.disks:
+                if enc_on and row == pw1_idx:
+                    self.cfg["zfs_passphrase"] = self.edit_inline(pw1_y, left + 29, 26, self.cfg["zfs_passphrase"], secret=True)
+                    err_msg = ""
+                    row = pw2_idx
+                elif enc_on and row == pw2_idx:
+                    self.cfg["zfs_passphrase2"] = self.edit_inline(pw2_y, left + 29, 26, self.cfg["zfs_passphrase2"], secret=True)
+                    err_msg = ""
+                    row = btn_idx
+                elif row < enc_idx and self.disks:
                     if row >= 1 and self.disks[row - 1]["path"] not in self.cfg["disks"]:
                         dpath = self.disks[row - 1]["path"]
                         self.cfg["disks"] = [dpath] if self.cfg["topology"] == "single" else (self.cfg["disks"] + [dpath])[:2]
@@ -729,6 +783,10 @@ class InstallerApp:
                     need = 2 if self.cfg["topology"] == "mirror" else 1
                     if len(self.cfg["disks"]) != need:
                         err_msg = f"Selecciona exactamente {need} disco(s) para topología '{self.cfg['topology']}'."
+                    elif enc_on and len(self.cfg["zfs_passphrase"]) < 8:
+                        err_msg = "La frase de paso ZFS requiere mínimo 8 caracteres."
+                    elif enc_on and self.cfg["zfs_passphrase"] != self.cfg["zfs_passphrase2"]:
+                        err_msg = "Las frases de paso ZFS no coinciden."
                     else:
                         return 1
             elif ch == 27:
@@ -1103,6 +1161,7 @@ class InstallerApp:
 
             rows = [
                 ("Topología ZFS", f"{self.cfg['topology']}  →  {', '.join(self.cfg['disks'])}"),
+                ("Cifrado ZFS", "AES-256-GCM (PBKDF2 500k)" if self.cfg.get("encrypt_zfs") else "Sin cifrado (estándar)"),
                 ("Hostname", self.cfg["hostname"]),
                 ("Usuario admin", user_str),
                 ("Idioma / Teclado", f"{self.cfg['locale']} / {self.cfg['keymap']} ({self.cfg['timezone']})"),
@@ -1146,7 +1205,7 @@ class InstallerApp:
                 if btn == 1:
                     return -1
                 if btn == 2:
-                    export_cfg = dict(self.cfg)
+                    export_cfg = {k: v for k, v in self.cfg.items() if k not in ("zfs_passphrase", "zfs_passphrase2")}
                     if not export_cfg.get("password_hash") and export_cfg.get("password"):
                         export_cfg["password_hash"] = hash_password_openssl(export_cfg["password"])
                     out_yaml = "/tmp/sovr-autoinstall.yaml"
@@ -1162,7 +1221,7 @@ class InstallerApp:
 
     def step_install(self) -> int:
         self.sync_install_plan()
-        payload = {k: v for k, v in self.cfg.items() if k != "password2"}
+        payload = {k: v for k, v in self.cfg.items() if k not in ("password2", "zfs_passphrase2")}
         fd, cfg_path = tempfile.mkstemp(prefix="sovr-install-", suffix=".json", dir="/run" if os.access("/run", os.W_OK) else None)
         os.chmod(cfg_path, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

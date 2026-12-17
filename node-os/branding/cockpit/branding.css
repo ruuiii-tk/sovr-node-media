@@ -119,6 +119,6 @@ body.login-pf .login-button:hover {
 
 @media (prefers-reduced-motion: reduce) {
   #brand {
-    background-image: url("logo.svg");
+    background-image: url("sovr-logo-static.png");
   }
 }

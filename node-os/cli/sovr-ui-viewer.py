@@ -35,9 +35,6 @@ VM_SMOOTH_CSS = """
   text-shadow: none !important;
   backdrop-filter: none !important;
 }
-#brand {
-  background-image: url("/cockpit/static/logo.svg") !important;
-}
 """
 
 
@@ -75,6 +72,7 @@ def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
         gtk_settings = Gtk.Settings.get_default()
         if gtk_settings is not None:
             gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
+            gtk_settings.set_property("gtk-enable-animations", False)
 
         display = Gdk.Display.get_default()
         if display is not None:

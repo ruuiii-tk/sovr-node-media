@@ -1,0 +1,6 @@
+Name: SOVR PAM Faillock reset on success
+Default: yes
+Priority: 900
+Auth-Type: Additional
+Auth:
+	optional	pam_faillock.so authsucc

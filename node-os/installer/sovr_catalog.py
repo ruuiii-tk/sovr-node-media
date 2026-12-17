@@ -612,6 +612,7 @@ def dump_autoinstall_yaml(cfg: dict[str, Any]) -> str:
         "storage:",
         f"  topology: {cfg.get('topology', 'single')}",
         "  disks: [" + ", ".join(_yaml_quote(str(d)) for d in disks) + "]" if disks else "  disks: auto",
+        f"  encryption: {'true' if cfg.get('encrypt_zfs') else 'false'}",
         "identity:",
         f"  hostname: {_yaml_quote(str(cfg.get('hostname', 'sovr-node')))}",
         f"  admin_user: {_yaml_quote(str(cfg.get('admin_user', 'sovr')))}",
@@ -697,6 +698,11 @@ def normalize_autoinstall_cfg(
     else:
         raise ValueError("storage.disks debe ser 'auto' o una lista de dispositivos.")
 
+    encrypt_zfs = bool(stor.get("encryption", data.get("encrypt_zfs", False)))
+    zfs_passphrase = str(stor.get("passphrase", data.get("zfs_passphrase", "")))
+    if encrypt_zfs and len(zfs_passphrase) < 8:
+        raise ValueError("storage.passphrase requiere al menos 8 caracteres cuando encryption=true.")
+
     hostname = str(ident.get("hostname", data.get("hostname", "sovr-node"))).strip()
     if not re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", hostname):
         raise ValueError(f"identity.hostname inválido: {hostname}")
@@ -761,6 +767,8 @@ def normalize_autoinstall_cfg(
         "net_dns": net_dns,
         "topology": topology,
         "disks": disks,
+        "encrypt_zfs": encrypt_zfs,
+        "zfs_passphrase": zfs_passphrase,
         "hostname": hostname,
         "admin_user": admin_user,
         "password": password,
@@ -831,6 +839,8 @@ def run_self_test() -> None:
         "net_dns": "1.1.1.1 8.8.8.8",
         "topology": "single",
         "disks": ["/dev/sda"],
+        "encrypt_zfs": True,
+        "zfs_passphrase": "secret-zfs-should-not-leak",
         "hostname": "sovr-lab",
         "admin_user": "sovr",
         "password": "plain-should-not-leak",
@@ -843,9 +853,45 @@ def run_self_test() -> None:
     }
     yaml_txt = dump_autoinstall_yaml(sample_cfg)
     assert "plain-should-not-leak" not in yaml_txt
+    assert "secret-zfs-should-not-leak" not in yaml_txt
+    assert "encryption: true" in yaml_txt
+
+    enc_bad_yaml = """
+version: 1
+network:
+  mode: dhcp
+storage:
+  topology: single
+  disks: auto
+  encryption: true
+identity:
+  hostname: enc-node
+  admin_user: sovr
+  ssh_authorized_keys:
+    - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAutoKey sovr@auto"
+purpose: none
+"""
+    try:
+        normalize_autoinstall_cfg(
+            parse_yaml_text(enc_bad_yaml, force_stdlib=True),
+            available_disks=[{"path": "/dev/nvme0n1", "size": "256G", "model": "NVMe", "tran": "nvme"}],
+            is_vbox=False,
+        )
+        raise AssertionError("Debió exigir storage.passphrase >= 8 caracteres.")
+    except ValueError:
+        pass
+
+    enc_ok_yaml = enc_bad_yaml.replace("  encryption: true", '  encryption: true\n  passphrase: "MiFraseSeguraSOVR2026"')
+    enc_norm = normalize_autoinstall_cfg(
+        parse_yaml_text(enc_ok_yaml, force_stdlib=True),
+        available_disks=[{"path": "/dev/nvme0n1", "size": "256G", "model": "NVMe", "tran": "nvme"}],
+        is_vbox=False,
+    )
+    assert enc_norm["encrypt_zfs"] is True and enc_norm["zfs_passphrase"] == "MiFraseSeguraSOVR2026"
 
     for force_std in (False, True):
         parsed = parse_yaml_text(yaml_txt, force_stdlib=force_std)
+        parsed["storage"]["passphrase"] = "MiFraseZfsValida!"
         norm = normalize_autoinstall_cfg(
             parsed,
             available_disks=[{"path": "/dev/sdb", "size": "64G", "model": "Test", "tran": "sata"}],

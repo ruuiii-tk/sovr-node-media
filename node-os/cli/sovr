@@ -498,6 +498,101 @@ cmd_doctor() {
   fi
 }
 
+cmd_ssh() {
+  local sub="${1:-status}" arg="${2:-}"
+  local keyonly_cfg="/etc/ssh/sshd_config.d/95-sovr-keyonly.conf"
+  case "$sub" in
+    status)
+      printf '=== Postura SSH (sshd -T) ===\n'
+      if [ "$(id -u)" -eq 0 ] && command -v sshd >/dev/null 2>&1; then
+        sshd -T 2>/dev/null | grep -iE '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|allowgroups|maxauthtries|allowtcpforwarding) ' | sed 's/^/  /'
+      else
+        grep -hE '^(PermitRootLogin|PasswordAuthentication|KbdInteractiveAuthentication|AllowGroups|MaxAuthTries|AllowTcpForwarding)\b' \
+          /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | sed 's/^/  /' || true
+      fi
+      printf '  Modo key-only : %s\n' "$([ -f "$keyonly_cfg" ] && echo 'ACTIVADO' || echo 'desactivado')"
+      ;;
+    key-only)
+      require_root ssh key-only "$arg"
+      case "$arg" in
+        on)
+          local target_user="${SUDO_USER:-$(whoami)}"
+          local has_key=0 kfile
+          for kfile in "/home/${target_user}/.ssh/authorized_keys" "/root/.ssh/authorized_keys"; do
+            if [ -f "$kfile" ] && grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp|sk-ssh-)' "$kfile"; then
+              has_key=1
+              break
+            fi
+          done
+          [ "$has_key" -eq 1 ] || err "No hay ninguna clave pública en authorized_keys. Copia primero tu clave con ssh-copy-id antes de activar key-only."
+          printf '# Bloqueo estricto SSH solo por clave pública\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$keyonly_cfg"
+          chmod 0644 "$keyonly_cfg"
+          if ! sshd -t 2>/dev/null; then
+            rm -f "$keyonly_cfg"
+            err "sshd -t rechazó la configuración; cambio revertido."
+          fi
+          systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.service 2>/dev/null || true
+          log "SSH restringido exclusivamente a autenticación por clave pública."
+          ;;
+        off)
+          rm -f "$keyonly_cfg"
+          sshd -t 2>/dev/null || true
+          systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.service 2>/dev/null || true
+          log "Autenticación por contraseña SSH restaurada."
+          ;;
+        *)
+          err "Uso: sovr ssh key-only <on|off>"
+          ;;
+      esac
+      ;;
+    *)
+      err "Uso: sovr ssh <status|key-only on|off>"
+      ;;
+  esac
+}
+
+cmd_security() {
+  local run_audit=0
+  [ "${1:-}" = "--audit" ] && run_audit=1
+  if [ "$run_audit" -eq 1 ]; then
+    require_root security --audit
+  fi
+
+  printf '\n=== Postura de Seguridad SOVR Node OS ===\n'
+  printf '  Firewall (nftables) : %s\n' "$(systemctl is-active nftables 2>/dev/null || echo unknown)"
+  if [ "$(id -u)" -eq 0 ] && command -v nft >/dev/null 2>&1; then
+    nft list chain inet sovr_filter input 2>/dev/null | grep -E 'dport|policy' | sed 's/^/    /' || true
+  fi
+  printf '  Fail2Ban            : %s\n' "$(systemctl is-active fail2ban 2>/dev/null || echo unknown)"
+  if [ "$(id -u)" -eq 0 ] && command -v fail2ban-client >/dev/null 2>&1; then
+    for j in sshd cockpit; do
+      fail2ban-client status "$j" >/dev/null 2>&1 && \
+        printf '    jail %-10s   : activa (baneados actuales: %s)\n' "$j" "$(fail2ban-client status "$j" | awk -F: '/Currently banned/{gsub(/ /,"",$2); print $2}')"
+    done
+  fi
+  printf '  AppArmor            : %s\n' "$(systemctl is-active apparmor 2>/dev/null || echo unknown)"
+  printf '  auditd              : %s\n' "$(systemctl is-active auditd 2>/dev/null || echo unknown)"
+  printf '  AIDE DB             : %s\n' "$([ -f /var/lib/aide/aide.db ] && ls -lh /var/lib/aide/aide.db | awk '{print "OK (" $5 ")"}' || echo 'no inicializada')"
+  printf '  rkhunter            : %s\n' "$(command -v rkhunter >/dev/null 2>&1 && echo 'instalado' || echo 'no instalado')"
+  printf '  pam_faillock        : %s\n' "$([ -f /etc/security/faillock.conf ] && echo 'configurado' || echo 'no configurado')"
+  printf '  SSH key-only        : %s\n' "$([ -f /etc/ssh/sshd_config.d/95-sovr-keyonly.conf ] && echo 'ACTIVADO' || echo 'desactivado (allow contraseña + clave)')"
+
+  if command -v systemd-analyze >/dev/null 2>&1; then
+    printf '\n--- Exposición systemd seleccionada ---\n'
+    for u in fail2ban.service avahi-daemon.service cockpit.service unattended-upgrades.service auditd.service ssh.service; do
+      exp=$(systemd-analyze security "$u" --no-pager 2>/dev/null | awk '/Overall exposure level/{for(i=6;i<=NF;i++) printf "%s ", $i}' || true)
+      [ -n "$exp" ] && printf '  %-30s %s\n' "$u" "$exp"
+    done
+  fi
+
+  if [ "$run_audit" -eq 1 ]; then
+    command -v lynis >/dev/null 2>&1 || err "Lynis no instalado."
+    printf '\n--- Ejecutando auditoría Lynis (SOVR-Security) ---\n'
+    lynis audit system --quick --auditor SOVR-Security
+  fi
+  printf '\n'
+}
+
 usage() {
   cat <<EOF
 SOVR Node OS CLI v${SOVR_VERSION}
@@ -511,6 +606,9 @@ Uso: sovr <subcomando> [argumentos]
   modules <list|install|remove> [mod]
                             Módulos bajo demanda: cockpit, ui, tfg-media, vbox-guest
   ui [url]                  Arranca interfaz web kiosco (cage + WebKitGTK 6.0)
+  security [--audit]        Resumen de hardening y auditoría Lynis opcional
+  ssh <status|key-only on|off>
+                            Estado y modo solo-clave de OpenSSH
   doctor                    Comprobación rápida de salud, servicios y red
   --version | --help        Muestra versión o esta ayuda
 EOF
@@ -523,6 +621,8 @@ case "${1:-help}" in
   update)       shift; cmd_update "$@" ;;
   modules)      shift; cmd_modules "$@" ;;
   ui)           shift; cmd_ui "$@" ;;
+  security)     shift; cmd_security "$@" ;;
+  ssh)          shift; cmd_ssh "$@" ;;
   doctor)       shift; cmd_doctor "$@" ;;
   -v|--version) printf 'sovr %s\n' "$SOVR_VERSION" ;;
   -h|--help|help) usage ;;

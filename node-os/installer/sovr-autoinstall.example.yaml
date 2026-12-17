@@ -16,6 +16,8 @@ network:
 storage:
   topology: single      # single | mirror
   disks: auto           # 'auto' elige los primeros discos físicos o lista ["/dev/sda"]
+  encryption: false     # true = cifrado nativo OpenZFS AES-256-GCM (PBKDF2 500k)
+  # passphrase: "..."   # obligatorio si encryption: true (mín. 8 caracteres)
 
 identity:
   hostname: "sovr-node"

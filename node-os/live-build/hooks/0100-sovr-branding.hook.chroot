@@ -97,7 +97,38 @@ if [ -f /etc/default/rkhunter ]; then
   fi
 fi
 
-# Habilitar servicios del servidor
+# Regla de integridad SHA-256/SHA-512 para AIDE (FINT-4402)
+if [ -f /etc/aide/aide.conf ]; then
+  if ! grep -qE '^\s*SovrHash\s*=' /etc/aide/aide.conf; then
+    printf '\n# Regla criptográfica SOVR (FINT-4402)\nSovrHash = sha256+sha512\n' >> /etc/aide/aide.conf
+  fi
+  command -v update-aide.conf >/dev/null 2>&1 && update-aide.conf >/dev/null 2>&1 || true
+fi
+
+# Bloqueo temporal pam_faillock con validación automática y rollback seguro
+set_login_def FAILLOG_ENAB yes
+if command -v pam-auth-update >/dev/null 2>&1 && [ -f /usr/share/pam-configs/sovr-faillock-pre ]; then
+  cp -a /etc/pam.d/common-auth /etc/pam.d/common-auth.sovr-bak 2>/dev/null || true
+  cp -a /etc/pam.d/common-account /etc/pam.d/common-account.sovr-bak 2>/dev/null || true
+  pam-auth-update --package --enable sovr-faillock-pre sovr-faillock-fail sovr-faillock-succ >/dev/null 2>&1 || true
+  if ! python3 - <<'PY'
+lines = open("/etc/pam.d/common-auth", encoding="utf-8", errors="ignore").read().splitlines()
+pre = next((i for i, l in enumerate(lines) if "pam_faillock.so" in l and "preauth" in l and not l.strip().startswith("#")), -1)
+unix = next((i for i, l in enumerate(lines) if "pam_unix.so" in l and "success=" in l and not l.strip().startswith("#")), -1)
+fail = next((i for i, l in enumerate(lines) if "pam_faillock.so" in l and "authfail" in l and not l.strip().startswith("#")), -1)
+succ = next((i for i, l in enumerate(lines) if "pam_faillock.so" in l and "authsucc" in l and not l.strip().startswith("#")), -1)
+assert 0 <= pre < unix < fail < succ, (pre, unix, fail, succ)
+PY
+  then
+    mv -f /etc/pam.d/common-auth.sovr-bak /etc/pam.d/common-auth 2>/dev/null || true
+    mv -f /etc/pam.d/common-account.sovr-bak /etc/pam.d/common-account 2>/dev/null || true
+  else
+    rm -f /etc/pam.d/common-auth.sovr-bak /etc/pam.d/common-account.sovr-bak
+  fi
+fi
+
+# Habilitar servicios del servidor y enmascarar rc-local
+systemctl mask rc-local.service 2>/dev/null || true
 systemctl enable NetworkManager.service || true
 systemctl enable ssh.service || true
 systemctl enable cockpit.socket || true

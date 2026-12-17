@@ -1,0 +1,7 @@
+# Exclusiones de integridad AIDE para datasets dinámicos y multimedia de SOVR Node OS
+!/srv/sovr/media
+!/var/lib/containers
+!/var/lib/sovr/mysql
+!/var/backups/sovr
+!/usr/share/plymouth/themes/sovr-node
+!/var/log/sovr-install\.log$

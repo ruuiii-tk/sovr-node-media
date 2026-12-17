@@ -80,8 +80,12 @@ mkdir -p \
   config/includes.chroot/etc/nftables.d \
   config/includes.chroot/etc/ssh/sshd_config.d \
   config/includes.chroot/etc/fail2ban/jail.d \
+  config/includes.chroot/etc/fail2ban/filter.d \
   config/includes.chroot/etc/security/limits.d \
   config/includes.chroot/etc/security/pwquality.conf.d \
+  config/includes.chroot/usr/share/pam-configs \
+  config/includes.chroot/etc/aide/aide.conf.d \
+  config/includes.chroot/etc/apt \
   config/includes.chroot/etc/audit/rules.d \
   config/includes.chroot/etc/profile.d \
   config/includes.chroot/etc/initramfs-tools/hooks \
@@ -122,9 +126,14 @@ cp -a "${NODE_OS_DIR}/hardening/sysctl.d/"*.conf config/includes.chroot/etc/sysc
 cp -a "${NODE_OS_DIR}/hardening/modprobe.d/"*.conf config/includes.chroot/etc/modprobe.d/
 cp -a "${NODE_OS_DIR}/hardening/ssh/"*.conf config/includes.chroot/etc/ssh/sshd_config.d/
 cp -a "${NODE_OS_DIR}/hardening/fail2ban/sovr.local" config/includes.chroot/etc/fail2ban/jail.d/
+install -m 0644 "${NODE_OS_DIR}/hardening/fail2ban/filter.d/sovr-cockpit.conf" config/includes.chroot/etc/fail2ban/filter.d/sovr-cockpit.conf
 install -m 0644 "${NODE_OS_DIR}/hardening/fail2ban/jail.local" config/includes.chroot/etc/fail2ban/jail.local
 cp -a "${NODE_OS_DIR}/hardening/limits/"*.conf config/includes.chroot/etc/security/limits.d/
 install -m 0644 "${NODE_OS_DIR}/hardening/pam/90-sovr-pwquality.conf" config/includes.chroot/etc/security/pwquality.conf.d/90-sovr-pwquality.conf
+install -m 0644 "${NODE_OS_DIR}/hardening/pam/faillock.conf" config/includes.chroot/etc/security/faillock.conf
+cp -a "${NODE_OS_DIR}/hardening/pam/pam-configs/"* config/includes.chroot/usr/share/pam-configs/
+install -m 0644 "${NODE_OS_DIR}/hardening/aide/99_sovr_exclude" config/includes.chroot/etc/aide/aide.conf.d/99_sovr_exclude
+install -m 0644 "${NODE_OS_DIR}/hardening/apt/listchanges.conf" config/includes.chroot/etc/apt/listchanges.conf
 install -m 0640 "${NODE_OS_DIR}/hardening/audit/90-sovr-audit.rules" config/includes.chroot/etc/audit/rules.d/90-sovr-audit.rules
 install -m 0644 "${NODE_OS_DIR}/hardening/profile.d/90-sovr-shell.sh" config/includes.chroot/etc/profile.d/90-sovr-shell.sh
 cp -a "${NODE_OS_DIR}/hardening/systemd/"*.service.d config/includes.chroot/etc/systemd/system/
@@ -147,6 +156,7 @@ for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.ico" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/apple-touch-icon.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.webp" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-logo-static.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
 done
 
 # Tema Plymouth sovr-node + extractor UEFI BGRT

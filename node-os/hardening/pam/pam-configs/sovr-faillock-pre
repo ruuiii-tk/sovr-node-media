@@ -1,0 +1,11 @@
+Name: SOVR PAM Faillock preauth check
+Default: yes
+Priority: 1024
+Auth-Type: Primary
+Auth-Initial:
+	required	pam_faillock.so preauth
+Auth:
+	required	pam_faillock.so preauth
+Account-Type: Additional
+Account:
+	required	pam_faillock.so

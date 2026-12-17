@@ -168,6 +168,8 @@ with open(sys.argv[2], "w", encoding="utf-8") as out:
     put("NET_DNS", cfg.get("net_dns", ""))
     put("TOPOLOGY", cfg.get("topology", "single"))
     out.write("TARGET_DISKS=(" + " ".join(shlex.quote(d) for d in disks) + ")\n")
+    put("ENCRYPT_ZFS", "true" if cfg.get("encrypt_zfs") else "false")
+    put("ZFS_PASSPHRASE", cfg.get("zfs_passphrase", ""))
     put("NODE_HOST", cfg.get("hostname", "sovr-node"))
     put("ADMIN_USER", cfg.get("admin_user", "sovr"))
     put("PASS1", cfg.get("password", ""))
@@ -191,6 +193,9 @@ PY
   rm -f "$CFG_SH" "$cfg_json"
 
   [ "${#TARGET_DISKS[@]}" -ge 1 ] || die "No se especificaron discos de destino."
+  if [ "$ENCRYPT_ZFS" = "true" ] && [ -z "$ZFS_PASSPHRASE" ]; then
+    die "Falta la frase de paso para cifrar el pool OpenZFS."
+  fi
   if [ -z "$PASS1" ] && [ -z "$PASSWORD_HASH" ] && [ "${#SSH_AUTHORIZED_KEYS[@]}" -eq 0 ]; then
     die "Debes indicar contraseña, password_hash o claves públicas SSH."
   fi
@@ -226,13 +231,26 @@ PY
     POOL_VDEVS=(mirror "${ZFS_PARTS[@]}")
   fi
 
-  zpool create -f -R "$TARGET" \
-    -o ashift=12 -o autotrim=on \
-    -o compatibility=openzfs-2.2-linux \
-    -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
-    -O compression=zstd -O atime=off -O relatime=on \
-    -O normalization=formD -O mountpoint=none -O canmount=off \
-    zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
+  if [ "$ENCRYPT_ZFS" = "true" ]; then
+    printf '%s\n' "$ZFS_PASSPHRASE" | zpool create -f -R "$TARGET" \
+      -o ashift=12 -o autotrim=on \
+      -o compatibility=openzfs-2.2-linux \
+      -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
+      -O compression=zstd -O atime=off -O relatime=on \
+      -O normalization=formD -O mountpoint=none -O canmount=off \
+      -O encryption=aes-256-gcm -O keyformat=passphrase -O keylocation=prompt -O pbkdf2iters=500000 \
+      zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
+    unset ZFS_PASSPHRASE
+  else
+    zpool create -f -R "$TARGET" \
+      -o ashift=12 -o autotrim=on \
+      -o compatibility=openzfs-2.2-linux \
+      -O acltype=posixacl -O xattr=sa -O dnodesize=auto \
+      -O compression=zstd -O atime=off -O relatime=on \
+      -O normalization=formD -O mountpoint=none -O canmount=off \
+      zroot "${POOL_VDEVS[@]}" >>"$LOG_FILE" 2>&1
+    unset ZFS_PASSPHRASE
+  fi
 
   zfs create -o mountpoint=none -o canmount=off \
     -o org.zfsbootmenu:rootprefix="root=ZFS=" \
