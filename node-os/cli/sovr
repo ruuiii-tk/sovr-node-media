@@ -442,6 +442,10 @@ cmd_ui() {
     err "El módulo gráfico mínimo no está instalado. Instálalo con: sudo sovr modules install ui"
   fi
 
+  if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_VTNR:-}" ]; then
+    err "Ejecuta 'sovr ui' directamente desde la consola física/local (TTY1), no desde SSH ni desde la Terminal web de Cockpit."
+  fi
+
   export GDK_BACKEND=wayland
   export LIBSEAT_BACKEND=logind
   export LANG="${LANG:-es_ES.UTF-8}"
@@ -460,8 +464,6 @@ cmd_ui() {
     export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
     if [ "${SOVR_UI_GL:-0}" = "1" ]; then
       export LIBGL_ALWAYS_SOFTWARE=1
-    else
-      export WEBKIT_DISABLE_COMPOSITING_MODE=1
     fi
     viewer_args+=(--vm)
   fi
@@ -580,7 +582,7 @@ cmd_security() {
   if command -v systemd-analyze >/dev/null 2>&1; then
     printf '\n--- Exposición systemd seleccionada ---\n'
     for u in fail2ban.service avahi-daemon.service cockpit.service unattended-upgrades.service auditd.service ssh.service; do
-      exp=$(systemd-analyze security "$u" --no-pager 2>/dev/null | awk '/Overall exposure level/{for(i=6;i<=NF;i++) printf "%s ", $i}' || true)
+      exp=$(systemd-analyze security "$u" --no-pager 2>/dev/null | awk -F': ' '/Overall exposure level/{print $2}' || true)
       [ -n "$exp" ] && printf '  %-30s %s\n' "$u" "$exp"
     done
   fi
