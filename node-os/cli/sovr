@@ -456,9 +456,13 @@ cmd_ui() {
     export WLR_NO_HARDWARE_CURSORS=1
     export WLR_DRM_NO_ATOMIC=1
     export GSK_RENDERER=cairo
-    export LIBGL_ALWAYS_SOFTWARE=1
     export WEBKIT_DISABLE_DMABUF_RENDERER=1
     export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
+    if [ "${SOVR_UI_GL:-0}" = "1" ]; then
+      export LIBGL_ALWAYS_SOFTWARE=1
+    else
+      export WEBKIT_DISABLE_COMPOSITING_MODE=1
+    fi
     viewer_args+=(--vm)
   fi
 

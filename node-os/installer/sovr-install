@@ -171,6 +171,18 @@ with open(sys.argv[2], "w", encoding="utf-8") as out:
     put("NODE_HOST", cfg.get("hostname", "sovr-node"))
     put("ADMIN_USER", cfg.get("admin_user", "sovr"))
     put("PASS1", cfg.get("password", ""))
+    put("PASSWORD_HASH", cfg.get("password_hash", ""))
+    ssh_keys = [str(k).strip() for k in cfg.get("ssh_authorized_keys", []) if str(k).strip()]
+    out.write("SSH_AUTHORIZED_KEYS=(" + " ".join(shlex.quote(k) for k in ssh_keys) + ")\n")
+    put("PURPOSE", cfg.get("purpose", "none"))
+    mods = [str(m).strip() for m in cfg.get("extra_modules", []) if str(m).strip()]
+    pkgs = [str(p).strip() for p in cfg.get("apt_packages", []) if str(p).strip()]
+    ports = [str(p).strip() for p in cfg.get("nft_ports", []) if str(p).strip()]
+    svcs = [str(s).strip() for s in cfg.get("enable_services", []) if str(s).strip()]
+    out.write("EXTRA_MODULES=(" + " ".join(shlex.quote(m) for m in mods) + ")\n")
+    out.write("ONLINE_APT_PACKAGES=(" + " ".join(shlex.quote(p) for p in pkgs) + ")\n")
+    out.write("NFT_PORTS=(" + " ".join(shlex.quote(p) for p in ports) + ")\n")
+    out.write("ENABLE_SERVICES=(" + " ".join(shlex.quote(s) for s in svcs) + ")\n")
     put("INSTALL_VBOX_GUEST", "true" if cfg.get("install_vbox_guest") else "false")
     put("INSTALL_UI", "true" if cfg.get("install_ui") else "false")
 PY
@@ -179,7 +191,9 @@ PY
   rm -f "$CFG_SH" "$cfg_json"
 
   [ "${#TARGET_DISKS[@]}" -ge 1 ] || die "No se especificaron discos de destino."
-  [ -n "$PASS1" ] || die "La contraseña de administrador llegó vacía."
+  if [ -z "$PASS1" ] && [ -z "$PASSWORD_HASH" ] && [ "${#SSH_AUTHORIZED_KEYS[@]}" -eq 0 ]; then
+    die "Debes indicar contraseña, password_hash o claves públicas SSH."
+  fi
 
   trap cleanup_mounts EXIT
 
@@ -339,20 +353,37 @@ if id "${ADMIN_USER}" >/dev/null 2>&1; then
 else
   useradd -m -s /bin/bash -G sudo,adm,systemd-journal "${ADMIN_USER}"
 fi
-printf '%s:%s\n' "${ADMIN_USER}" "\${SOVR_ADMIN_PASS}" | chpasswd
+if [ -n "\${SOVR_ADMIN_PASS:-}" ]; then
+  printf '%s:%s\n' "${ADMIN_USER}" "\${SOVR_ADMIN_PASS}" | chpasswd
+elif [ -n "\${SOVR_ADMIN_HASH:-}" ]; then
+  usermod -p "\${SOVR_ADMIN_HASH}" "${ADMIN_USER}"
+fi
 passwd -l root
 
 ssh-keygen -A || true
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
 command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 || true
-command -v rkhunter >/dev/null 2>&1 && rkhunter --propupd >/dev/null 2>&1 || true
 EOF
   chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
-  SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
+  SOVR_ADMIN_PASS="$PASS1" SOVR_ADMIN_HASH="$PASSWORD_HASH" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1
   rm -f "${TARGET}/tmp/sovr-postinstall.sh"
-  unset PASS1
+  unset PASS1 PASSWORD_HASH
 
-  emit_step 6 82 "Instalando módulos opcionales y regenerando initramfs..."
+  if [ "${#SSH_AUTHORIZED_KEYS[@]}" -gt 0 ]; then
+    local ssh_dir="${TARGET}/home/${ADMIN_USER}/.ssh"
+    local uid_gid
+    uid_gid=$(chroot "$TARGET" id -u "${ADMIN_USER}"):$(chroot "$TARGET" id -g "${ADMIN_USER}")
+    mkdir -p "$ssh_dir"
+    : > "${ssh_dir}/authorized_keys"
+    for skey in "${SSH_AUTHORIZED_KEYS[@]}"; do
+      printf '%s\n' "$skey" >> "${ssh_dir}/authorized_keys"
+    done
+    chmod 0700 "$ssh_dir"
+    chmod 0600 "${ssh_dir}/authorized_keys"
+    chown -R "$uid_gid" "$ssh_dir"
+  fi
+
+  emit_step 6 82 "Módulos, perfil online e initramfs..."
   if [ "$INSTALL_VBOX_GUEST" = "true" ]; then
     install_vbox_guest_from_live
   fi
@@ -362,6 +393,41 @@ EOF
       echo "AVISO: No se pudo instalar 'ui' (${last_err:-sin detalles}); ejecuta luego 'sudo sovr modules install ui'." | tee -a "$LOG_FILE"
     fi
   fi
+  for mod in "${EXTRA_MODULES[@]}"; do
+    [ "$mod" = "ui" ] || [ "$mod" = "vbox-guest" ] || [ -z "$mod" ] && continue
+    if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" /usr/local/bin/sovr modules install "$mod" >>"$LOG_FILE" 2>&1; then
+      echo "AVISO: No se pudo instalar módulo '${mod}'; reintenta con 'sudo sovr modules install ${mod}'." | tee -a "$LOG_FILE"
+    fi
+  done
+  if [ "${#ONLINE_APT_PACKAGES[@]}" -gt 0 ]; then
+    local valid_pkgs=() p
+    for p in "${ONLINE_APT_PACKAGES[@]}"; do
+      [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] && valid_pkgs+=("$p")
+    done
+    if [ "${#valid_pkgs[@]}" -gt 0 ]; then
+      echo "  Instalando paquetes online (${valid_pkgs[*]})..." | tee -a "$LOG_FILE"
+      if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get update >>"$LOG_FILE" 2>&1 || \
+         ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y --no-install-recommends "${valid_pkgs[@]}" >>"$LOG_FILE" 2>&1; then
+        echo "AVISO: Falló la instalación online de paquetes APT (${valid_pkgs[*]}); revisa red/repositorios tras reiniciar." | tee -a "$LOG_FILE"
+      fi
+    fi
+  fi
+  if [ "${#NFT_PORTS[@]}" -gt 0 ]; then
+    mkdir -p "${TARGET}/etc/nftables.d"
+    {
+      echo "# Puertos habilitados por el propósito elegido en sovr-install (${PURPOSE})"
+      for spec in "${NFT_PORTS[@]}"; do
+        if [[ "$spec" =~ ^(tcp|udp)/([0-9]+)$ ]]; then
+          printf 'add rule inet sovr_filter input %s dport %s accept\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        fi
+      done
+    } > "${TARGET}/etc/nftables.d/30-sovr-purpose.nft"
+    chmod 0644 "${TARGET}/etc/nftables.d/30-sovr-purpose.nft"
+  fi
+  for svc in "${ENABLE_SERVICES[@]}"; do
+    [[ "$svc" =~ ^[a-zA-Z0-9_.@-]+$ ]] && chroot "$TARGET" systemctl enable "$svc" >>"$LOG_FILE" 2>&1 || true
+  done
+  chroot "$TARGET" bash -c 'command -v rkhunter >/dev/null 2>&1 && rkhunter --propupd >/dev/null 2>&1 || true'
   chroot "$TARGET" update-initramfs -u -k all >>"$LOG_FILE" 2>&1
   restore_chroot_env
 
@@ -403,22 +469,109 @@ EOF
   trap - EXIT
 }
 
-if [ "${1:-}" = "--apply" ]; then
-  shift
-  apply_config "${1:-}"
-  exit 0
-fi
+find_lib_file() {
+  local name="$1"
+  for cand in "${SCRIPT_DIR}/${name}" "/usr/local/lib/sovr/${name}"; do
+    if [ -f "$cand" ]; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+export_sample_yaml() {
+  local dst="${1:-}" sample_src=""
+  if [ -f /usr/share/sovr-node/sovr-autoinstall.example.yaml ]; then
+    sample_src="/usr/share/sovr-node/sovr-autoinstall.example.yaml"
+  elif [ -f "${SCRIPT_DIR}/sovr-autoinstall.example.yaml" ]; then
+    sample_src="${SCRIPT_DIR}/sovr-autoinstall.example.yaml"
+  fi
+  if [ -n "$sample_src" ]; then
+    if [ -n "$dst" ]; then
+      cp -f "$sample_src" "$dst"
+      echo "Plantilla YAML guardada en: $dst"
+    else
+      cat "$sample_src"
+    fi
+    return 0
+  fi
+  local cat_py
+  cat_py=$(find_lib_file "sovr_catalog.py") || die "No se encontró sovr_catalog.py."
+  if [ -n "$dst" ]; then
+    python3 "$cat_py" --sample > "$dst"
+    echo "Plantilla YAML guardada en: $dst"
+  else
+    python3 "$cat_py" --sample
+  fi
+}
+
+run_autoinstall() {
+  local src="$1" assume_yes="${2:-no}"
+  check_prereqs
+  local tui_py cfg_json
+  tui_py=$(find_lib_file "sovr-install-tui.py") || die "No se encontró sovr-install-tui.py."
+  cfg_json=$(mktemp /run/sovr-auto-XXXXXX.json 2>/dev/null || mktemp /tmp/sovr-auto-XXXXXX.json)
+  chmod 0600 "$cfg_json"
+
+  python3 - "$src" "$cfg_json" "$(dirname "$tui_py")" "$tui_py" <<'PY'
+import importlib.util, json, sys
+sys.path.insert(0, sys.argv[3])
+import sovr_catalog
+spec = importlib.util.spec_from_file_location("sovr_install_tui", sys.argv[4])
+tui_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tui_mod)
+raw = sovr_catalog.load_autoinstall_yaml(sys.argv[1])
+is_vbox, _ = tui_mod.detect_virtualbox()
+iface, _, _ = tui_mod.detect_active_network()
+disks = tui_mod.list_target_disks()
+norm = sovr_catalog.normalize_autoinstall_cfg(raw, disks, is_vbox, iface)
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    json.dump(norm, fh)
+print(f"Autoinstall YAML válido -> Host: {norm['hostname']} | Discos: {','.join(norm['disks'])} | Propósito: {norm['purpose']} | APT: {','.join(norm['apt_packages']) or 'ninguno'}")
+PY
+
+  if [ "$assume_yes" != "yes" ]; then
+    echo "ADVERTENCIA: Se borrarán los discos indicados en 5 segundos (Ctrl+C para cancelar)..."
+    sleep 5
+  fi
+  apply_config "$cfg_json"
+}
+
+case "${1:-}" in
+  --export-sample-yaml)
+    shift
+    export_sample_yaml "${1:-}"
+    exit 0
+    ;;
+  --autoinstall)
+    shift
+    src="${1:-}"
+    [ -n "$src" ] || die "Uso: sovr-install --autoinstall <ruta_o_url.yaml> [--yes]"
+    shift || true
+    yes_flag="no"
+    [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ] && yes_flag="yes"
+    run_autoinstall "$src" "$yes_flag"
+    exit 0
+    ;;
+  --apply)
+    shift
+    apply_config "${1:-}"
+    exit 0
+    ;;
+esac
 
 check_prereqs
 
-TUI_BIN=""
-for cand in "${SCRIPT_DIR}/sovr-install-tui.py" "/usr/local/lib/sovr/sovr-install-tui.py"; do
-  if [ -f "$cand" ]; then
-    TUI_BIN="$cand"
-    break
+TUI_BIN=$(find_lib_file "sovr-install-tui.py") || die "No se encontró sovr-install-tui.py."
+if CAT_BIN=$(find_lib_file "sovr_catalog.py"); then
+  AUTO_SRC=$(python3 -c "import sys; sys.path.insert(0, '$(dirname "$CAT_BIN")'); import sovr_catalog; s=sovr_catalog.find_autoinstall_source(); print(s or '')" 2>/dev/null || true)
+  if [ -n "$AUTO_SRC" ]; then
+    echo "[sovr-install] Detectado perfil autoinstall: ${AUTO_SRC}"
+    run_autoinstall "$AUTO_SRC" "yes"
+    exit 0
   fi
-done
-[ -n "$TUI_BIN" ] || die "No se encontró sovr-install-tui.py."
+fi
 
 export SOVR_INSTALL_APPLY_BIN="${SCRIPT_DIR}/sovr-install"
 exec python3 "$TUI_BIN"

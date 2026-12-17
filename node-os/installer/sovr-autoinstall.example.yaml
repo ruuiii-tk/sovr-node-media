@@ -1,0 +1,40 @@
+# SOVR Node OS 1.0 — Plantilla de instalación desatendida (YAML v1)
+# Uso: sudo sovr install --autoinstall /ruta/sovr-autoinstall.yaml
+version: 1
+
+locale: "es_ES.UTF-8"
+keymap: "es"
+timezone: "Europe/Madrid"
+
+network:
+  mode: dhcp            # dhcp | static
+  iface: "enp0s3"
+  # cidr: "192.168.1.50/24"
+  # gw: "192.168.1.1"
+  # dns: "1.1.1.1 8.8.8.8"
+
+storage:
+  topology: single      # single | mirror
+  disks: auto           # 'auto' elige los primeros discos físicos o lista ["/dev/sda"]
+
+identity:
+  hostname: "sovr-node"
+  admin_user: "sovr"
+  # Define al menos password_hash (openssl passwd -6), ssh_authorized_keys o password
+  password_hash: ""
+  ssh_authorized_keys:
+    - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREEMPLAZA_CON_TU_CLAVE_PUBLICA sovr@node"
+
+# Propósitos: none | custom | sovr-media | web | nas | containers | database | perimeter | kvm
+purpose: "sovr-media"
+
+# Elementos extra del catálogo modular online (opcional)
+catalog:
+  - "cli_tools"
+
+hardware:
+  install_vbox_guest: auto   # auto | true | false
+  install_ui: false          # Visor kiosco GTK4/WebKitGTK 6.0 (sovr ui)
+
+modules: []
+apt_packages: []

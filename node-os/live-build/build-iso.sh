@@ -104,6 +104,8 @@ install -m 0755 "${NODE_OS_DIR}/cli/sovr" config/includes.chroot/usr/local/bin/s
 install -m 0755 "${NODE_OS_DIR}/cli/sovr-ui-viewer.py" config/includes.chroot/usr/local/lib/sovr/sovr-ui-viewer.py
 install -m 0755 "${NODE_OS_DIR}/installer/sovr-install" config/includes.chroot/usr/local/sbin/sovr-install
 install -m 0755 "${NODE_OS_DIR}/installer/sovr-install-tui.py" config/includes.chroot/usr/local/lib/sovr/sovr-install-tui.py
+install -m 0644 "${NODE_OS_DIR}/installer/sovr_catalog.py" config/includes.chroot/usr/local/lib/sovr/sovr_catalog.py
+install -m 0644 "${NODE_OS_DIR}/installer/sovr-autoinstall.example.yaml" config/includes.chroot/usr/share/sovr-node/sovr-autoinstall.example.yaml
 if [ ! -s "${ZBM_EFI}" ]; then
   echo "Descargando ZFSBootMenu v3.1.0 (linux 6.12)..."
   curl -fL --retry 3 -o "${ZBM_EFI}" "${ZBM_URL}"

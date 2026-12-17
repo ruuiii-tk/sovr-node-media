@@ -34,8 +34,11 @@ debsums
 unattended-upgrades
 auditd
 aide
+aide-common
+apt-show-versions
 rkhunter
 needrestart
 libpam-pwquality
+python3-yaml
 acct
 sysstat

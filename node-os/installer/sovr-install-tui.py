@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SOVR Node OS 1.0 — Instalador TUI moderno (curses, stdlib puro)."""
+"""SOVR Node OS 1.0 — Instalador TUI moderno (curses, propósitos, YAML y log en vivo)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,12 @@ import tempfile
 import time
 from typing import Any, Callable
 
+for _cat_dir in (os.path.dirname(os.path.abspath(__file__)), "/usr/local/lib/sovr"):
+    if os.path.isdir(_cat_dir) and _cat_dir not in sys.path:
+        sys.path.insert(0, _cat_dir)
+
+import sovr_catalog  # noqa: E402
+
 
 STEPS = [
     ("Bienvenida y Pacta Clara", "Licencias de software libre"),
@@ -21,7 +27,8 @@ STEPS = [
     ("Red del Servidor", "DHCP automático o IP estática"),
     ("Discos OpenZFS", "Topología single / mirror"),
     ("Identidad y Acceso", "Hostname y usuario sudo"),
-    ("Módulos y Hardware", "VirtualBox GA y kiosco UI"),
+    ("Propósito del Servidor", "Perfil, catálogo o YAML"),
+    ("Catálogo y Hardware", "Módulos, paquetes y VBox GA"),
     ("Confirmación Final", "Resumen antes de formatear"),
     ("Instalando", "Despliegue A/B y ZFSBootMenu"),
 ]
@@ -33,7 +40,7 @@ APPLY_PHASES = [
     "Creando pool zroot y datasets A/B + DATA",
     "Clonando sistema base desde Live squashfs",
     "Configurando sistema, red y usuario admin",
-    "Módulos opcionales e initramfs + BGRT",
+    "Módulos, perfiles online e initramfs + BGRT",
     "Instalando gestor UEFI ZFSBootMenu",
     "Creando clon espejo sovr-B y cerrando pool",
 ]
@@ -45,6 +52,7 @@ TZ_OPTS = [
     ("Atlantic/Canary", "Canarias"),
     ("UTC", "UTC"),
 ]
+BRAILLE_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 def detect_dmi_info() -> dict[str, str]:
@@ -188,13 +196,37 @@ def validate_dns_list(val: str) -> str | None:
     return None
 
 
-def read_log_tail(path: str = "/var/log/sovr-install.log", max_lines: int = 6) -> list[str]:
+def hash_password_openssl(password: str) -> str:
+    """Genera hash SHA-512 mediante openssl passwd -6 para exportar YAML sin texto plano."""
+    if not password:
+        return ""
+    try:
+        res = subprocess.run(
+            ["openssl", "passwd", "-6", "-stdin"],
+            input=password + "\n",
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def read_log_tail(
+    path: str = "/var/log/sovr-install.log",
+    max_lines: int = 6,
+    max_bytes: int = 16384,
+) -> list[str]:
     """Lee las últimas líneas limpias del registro, normalizando retornos de carro."""
+    read_bytes = max(max_bytes, max_lines * 512)
     try:
         with open(path, "rb") as fh:
             fh.seek(0, os.SEEK_END)
             size = fh.tell()
-            fh.seek(max(0, size - 6144))
+            fh.seek(max(0, size - read_bytes))
             raw = fh.read().decode("utf-8", errors="ignore")
     except OSError:
         return []
@@ -270,7 +302,7 @@ def safe_add(win: curses.window, y: int, x: int, text: str, attr: int = 0) -> No
 
 
 def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: str) -> tuple[int, int, int, int]:
-    """Dibuja cabecera, sidebar lateral (si cabe) y barra inferior; devuelve (top, left, height, width) útil."""
+    """Dibuja cabecera, sidebar lateral (si cabe) y barra inferior; devuelve (top, left, height, width)."""
     stdscr.erase()
     h, w = stdscr.getmaxyx()
 
@@ -295,8 +327,9 @@ def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: 
             safe_add(stdscr, row, side_w, "│", curses.color_pair(Colors.ACCENT) | curses.A_DIM)
         safe_add(stdscr, 2, 2, "PROGRESO", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
         y = 4
+        compact = h < 27
         for idx, (label, sub) in enumerate(STEPS):
-            if y + 1 >= h - 2:
+            if y >= h - 2:
                 break
             if idx < active_step:
                 mark, attr = "✓", curses.color_pair(Colors.SIDEBAR_DONE) | curses.A_BOLD
@@ -305,11 +338,11 @@ def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: 
             else:
                 mark, attr = "○", curses.color_pair(Colors.SIDEBAR_PEND) | curses.A_DIM
             safe_add(stdscr, y, 2, f"{mark} {label[:side_w - 4]}", attr)
-            if idx == active_step:
+            if idx == active_step and y + 1 < h - 2:
                 safe_add(stdscr, y + 1, 4, sub[:side_w - 6], curses.color_pair(Colors.SIDEBAR_CURR))
-                y += 3
+                y += 2 if compact else 3
             else:
-                y += 2
+                y += 1 if compact else 2
         content_left = side_w + 3
         content_w = max(36, w - content_left - 2)
     else:
@@ -346,9 +379,64 @@ class InstallerApp:
             "admin_user": "sovr",
             "password": "",
             "password2": "",
+            "password_hash": "",
+            "ssh_authorized_keys": [],
+            "purpose": "none",
+            "catalog": [],
+            "extra_modules": [],
+            "apt_packages": [],
+            "nft_ports": [],
+            "enable_services": [],
             "install_vbox_guest": self.is_vbox,
             "install_ui": False,
         }
+
+    def sync_install_plan(self) -> dict[str, list[str]]:
+        """Sincroniza módulos, paquetes online, puertos y servicios según propósito y catálogo."""
+        extra_mods = [m for m in self.cfg.get("extra_modules", []) if m != "ui"]
+        if self.cfg.get("install_ui"):
+            extra_mods.append("ui")
+        plan = sovr_catalog.resolve_install_plan(
+            purpose=self.cfg.get("purpose", "none"),
+            catalog_ids=self.cfg.get("catalog", []),
+            extra_modules=extra_mods,
+            extra_apt=[],
+        )
+        self.cfg["extra_modules"] = plan["modules"]
+        self.cfg["apt_packages"] = plan["apt_packages"]
+        self.cfg["nft_ports"] = plan["nft_ports"]
+        self.cfg["enable_services"] = plan["enable_services"]
+        if "ui" in plan["modules"]:
+            self.cfg["install_ui"] = True
+        return plan
+
+    def animate_step_range(
+        self,
+        render_fn: Callable[[int], None],
+        start_n: int,
+        end_n: int,
+        frame_ms: int = 16,
+    ) -> None:
+        """Anima suavemente transiciones de filas con interrupción inmediata ante tecla."""
+        if os.environ.get("SOVR_TUI_NO_ANIM") == "1" or start_n == end_n:
+            render_fn(end_n)
+            return
+        step = 1 if end_n > start_n else -1
+        self.stdscr.nodelay(True)
+        try:
+            cur = start_n
+            while cur != end_n:
+                cur += step
+                render_fn(cur)
+                self.stdscr.refresh()
+                ch = self.stdscr.getch()
+                if ch != -1:
+                    curses.ungetch(ch)
+                    render_fn(end_n)
+                    return
+                time.sleep(frame_ms / 1000.0)
+        finally:
+            self.stdscr.nodelay(False)
 
     def run(self) -> int:
         init_colors()
@@ -361,7 +449,8 @@ class InstallerApp:
             self.step_network,
             self.step_storage,
             self.step_identity,
-            self.step_modules,
+            self.step_purpose,
+            self.step_catalog_and_hw,
             self.step_summary,
         ]
         idx = 0
@@ -369,6 +458,8 @@ class InstallerApp:
             rc = handlers[idx]()
             if rc == 1:
                 idx += 1
+            elif rc == 2:
+                idx = 7
             elif rc == -1:
                 idx = max(0, idx - 1)
             elif rc == 99:
@@ -396,6 +487,7 @@ class InstallerApp:
                 ("• Soberanía local:", "sin telemetría, sin cuentas en la nube ni rastreadores."),
                 ("• Entornos A/B OpenZFS:", "zroot/ROOT/sovr-A y sovr-B aislados de zroot/DATA."),
                 ("• Arranque UEFI directo:", "ZFSBootMenu dual con snapshot base automático."),
+                ("• Perfiles y YAML:", "base mínima offline, roles online o piloto automático."),
                 ("• Licencias libres:", "Debian 13 · OpenZFS (CDDL) · ZFSBootMenu (MIT) ·"),
                 ("", "Podman (Apache 2.0) · Cockpit (LGPL 2.1) · Plymouth (GPLv2)."),
             ]
@@ -687,7 +779,7 @@ class InstallerApp:
                     err_msg = (
                         validate_hostname(self.cfg["hostname"])
                         or validate_username(self.cfg["admin_user"])
-                        or ("La contraseña no puede estar vacía." if not self.cfg["password"] else "")
+                        or ("La contraseña no puede estar vacía." if not self.cfg["password"] and not self.cfg["password_hash"] else "")
                         or ("Las contraseñas no coinciden." if self.cfg["password"] != self.cfg["password2"] else "")
                     )
                     if not err_msg:
@@ -695,70 +787,334 @@ class InstallerApp:
             elif ch == 27:
                 return -1
 
-    def step_modules(self) -> int:
-        row = 0
+    def step_purpose(self) -> int:
+        purposes = sovr_catalog.SERVER_PURPOSES
+        cur_id = self.cfg.get("purpose", "none")
+        row = next((i for i, p in enumerate(purposes) if p["id"] == cur_id), 0)
+        scroll = 0
+        err_msg = ""
+        yaml_src = "/tmp/sovr-autoinstall.yaml"
+        kvm_ok = sovr_catalog.has_kvm_virt()
+
+        def draw_purpose_screen(detail_lines: int = 3) -> int:
+            nonlocal scroll
+            top, left, ch_h, width = draw_chrome(
+                self.stdscr, 5, self.hw_badge,
+                "[↑/↓] Propósito   [Espacio] Marcar   [Enter] Elegir / YAML   [Esc] Atrás",
+            )
+            y = self.draw_section_title(
+                top, left, width,
+                "¿Cuál será el propósito de este servidor?",
+                "Paquetes siempre en última versión online vía APT o piloto automático YAML",
+            )
+            reserved_bottom = detail_lines + 4
+            list_h = max(4, ch_h - (y - top) - reserved_bottom)
+            if row < scroll:
+                scroll = row
+            elif row >= scroll + list_h:
+                scroll = row - list_h + 1
+
+            for vis_i in range(list_h):
+                p_idx = scroll + vis_i
+                if p_idx >= len(purposes):
+                    break
+                p = purposes[p_idx]
+                hovered = p_idx == row
+                chosen = p["id"] == self.cfg.get("purpose")
+                mark = "(*)" if chosen else "( )"
+                prefix = "▶ " if hovered else "  "
+                attr = curses.color_pair(Colors.SELECTED if hovered else (Colors.OK if chosen else Colors.SIDEBAR_PEND))
+                if hovered or chosen:
+                    attr |= curses.A_BOLD
+                safe_add(self.stdscr, y + vis_i, left, f"{prefix}{mark} {p['label']}"[: width - 2], attr)
+
+            box_y = y + min(list_h, len(purposes)) + 1
+            hp = purposes[min(row, len(purposes) - 1)]
+            plan = sovr_catalog.resolve_install_plan(
+                hp["id"],
+                self.cfg["catalog"] if hp["id"] == "custom" else [],
+            )
+            pkgs_txt = ", ".join(plan["apt_packages"]) or "ninguno (100 % offline base)"
+            mods_txt = ", ".join(plan["modules"]) or "base"
+            ports_txt = ", ".join(plan["nft_ports"]) or "solo 22/tcp, 9090/tcp, 5353/udp"
+
+            details = [
+                f"Descripción : {hp['desc']}",
+                f"APT online  : {pkgs_txt}  |  Módulos: {mods_txt}",
+                f"Firewall    : {ports_txt}",
+            ]
+            if hp.get("requires_kvm") and not kvm_ok:
+                details[2] = "AVISO CPU   : Sin VMX/SVM detectado en este equipo; KVM funcionará sin aceleración HW."
+
+            safe_add(self.stdscr, box_y, left, "─" * min(width - 2, 64), curses.color_pair(Colors.ACCENT) | curses.A_DIM)
+            for di in range(min(detail_lines, len(details))):
+                color = curses.color_pair(Colors.WARN) if details[di].startswith("AVISO") else curses.A_DIM
+                safe_add(self.stdscr, box_y + 1 + di, left, details[di][: width - 2], color)
+
+            if err_msg:
+                safe_add(self.stdscr, box_y + 1 + detail_lines, left, f"Error: {err_msg}"[: width - 2], curses.color_pair(Colors.ERR) | curses.A_BOLD)
+            return box_y + 1 + detail_lines
+
         while True:
-            top, left, _, width = draw_chrome(self.stdscr, 5, self.hw_badge, "[↑/↓] Mover   [Espacio] Activar/Desactivar   [Enter] Siguiente   [Esc] Atrás")
-            y = self.draw_section_title(top, left, width, "Opciones de Hardware y Módulos", "Detección automática del entorno y componentes bajo demanda")
-
-            vb_mark = "[x]" if self.cfg["install_vbox_guest"] else "[ ]"
-            ui_mark = "[x]" if self.cfg["install_ui"] else "[ ]"
-            vb_note = f"Detectado {self.hw_badge} (recomendado; requiere red o CD)" if self.is_vbox else f"Hardware '{self.hw_badge}': no necesario en bare metal"
-
-            safe_add(
-                self.stdscr, y, left,
-                f"{'▶ ' if row == 0 else '  '}{vb_mark} Instalar VirtualBox Guest Additions",
-                curses.color_pair(Colors.SELECTED if row == 0 else (Colors.OK if self.cfg["install_vbox_guest"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
-            )
-            safe_add(self.stdscr, y + 1, left + 6, vb_note, curses.color_pair(Colors.OK if self.is_vbox else Colors.SIDEBAR_PEND) | curses.A_DIM)
-
-            safe_add(
-                self.stdscr, y + 3, left,
-                f"{'▶ ' if row == 1 else '  '}{ui_mark} Instalar módulo gráfico local 'sovr ui' (cage + firefox-esr)",
-                curses.color_pair(Colors.SELECTED if row == 1 else (Colors.OK if self.cfg["install_ui"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
-            )
-            safe_add(self.stdscr, y + 4, left + 6, "Opcional; también puedes instalarlo luego con 'sudo sovr modules install ui'", curses.A_DIM)
-
-            safe_add(self.stdscr, y + 6, left, " [ Continuar ] ", curses.color_pair(Colors.SELECTED if row == 2 else Colors.ACCENT) | curses.A_BOLD)
+            msg_y = draw_purpose_screen(3)
             self.stdscr.refresh()
-
             ch = self.stdscr.getch()
             if ch in (curses.KEY_UP, ord("k")):
-                row = (row - 1) % 3
+                old_row = row
+                row = (row - 1) % len(purposes)
+                err_msg = ""
+                if row != old_row:
+                    self.animate_step_range(draw_purpose_screen, 1, 3, frame_ms=14)
             elif ch in (curses.KEY_DOWN, ord("j"), 9):
-                row = (row + 1) % 3
+                old_row = row
+                row = (row + 1) % len(purposes)
+                err_msg = ""
+                if row != old_row:
+                    self.animate_step_range(draw_purpose_screen, 1, 3, frame_ms=14)
             elif ch == ord(" "):
-                if row == 0:
-                    self.cfg["install_vbox_guest"] = not self.cfg["install_vbox_guest"]
-                elif row == 1:
-                    self.cfg["install_ui"] = not self.cfg["install_ui"]
+                if purposes[row]["id"] != "autoinstall":
+                    self.cfg["purpose"] = purposes[row]["id"]
+                    err_msg = ""
             elif ch in (10, 13, curses.KEY_ENTER):
-                if row < 2:
-                    row += 1
+                chosen_p = purposes[row]
+                if chosen_p["id"] == "autoinstall":
+                    safe_add(self.stdscr, msg_y, 32 if self.stdscr.getmaxyx()[1] >= 92 else 2, "YAML ruta/URL:", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
+                    base_x = (32 if self.stdscr.getmaxyx()[1] >= 92 else 2) + 15
+                    entered = self.edit_inline(msg_y, base_x, 38, yaml_src).strip()
+                    if not entered:
+                        continue
+                    yaml_src = entered
+                    try:
+                        raw_yaml = sovr_catalog.load_autoinstall_yaml(yaml_src)
+                        norm = sovr_catalog.normalize_autoinstall_cfg(
+                            raw_yaml,
+                            available_disks=self.disks or list_target_disks(),
+                            is_vbox=self.is_vbox,
+                            default_iface=self.net_iface,
+                        )
+                        self.cfg.update(norm)
+                        self.cfg["password2"] = norm.get("password", "")
+                        return 2
+                    except Exception as exc:
+                        err_msg = str(exc)
                 else:
+                    self.cfg["purpose"] = chosen_p["id"]
+                    self.sync_install_plan()
                     return 1
             elif ch == 27:
                 return -1
 
-    def step_summary(self) -> int:
-        btn = 1  # por seguridad inicia en [ Atrás ], no en BORRAR
+    def step_catalog_and_hw(self) -> int:
+        is_custom = self.cfg.get("purpose") == "custom"
+
+        if not is_custom:
+            row = 0
+            while True:
+                plan = self.sync_install_plan()
+                top, left, _, width = draw_chrome(
+                    self.stdscr, 6, self.hw_badge,
+                    "[↑/↓] Mover   [Espacio] Activar/Desactivar   [Enter] Siguiente   [Esc] Atrás",
+                )
+                y = self.draw_section_title(
+                    top, left, width,
+                    "Hardware y Opciones Adicionales",
+                    f"Perfil activo: {sovr_catalog.get_purpose(self.cfg['purpose'])['short']}",
+                )
+                vb_mark = "[x]" if self.cfg["install_vbox_guest"] else "[ ]"
+                ui_mark = "[x]" if self.cfg["install_ui"] else "[ ]"
+                vb_note = (
+                    f"Detectado {self.hw_badge} (recomendado; requiere red o CD)"
+                    if self.is_vbox
+                    else f"Hardware '{self.hw_badge}': no necesario en bare metal"
+                )
+                safe_add(
+                    self.stdscr, y, left,
+                    f"{'▶ ' if row == 0 else '  '}{vb_mark} Instalar VirtualBox Guest Additions",
+                    curses.color_pair(Colors.SELECTED if row == 0 else (Colors.OK if self.cfg["install_vbox_guest"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
+                )
+                safe_add(self.stdscr, y + 1, left + 6, vb_note[: width - 8], curses.color_pair(Colors.OK if self.is_vbox else Colors.SIDEBAR_PEND) | curses.A_DIM)
+
+                safe_add(
+                    self.stdscr, y + 3, left,
+                    f"{'▶ ' if row == 1 else '  '}{ui_mark} Instalar módulo gráfico local 'sovr ui' (cage + WebKitGTK 6.0)",
+                    curses.color_pair(Colors.SELECTED if row == 1 else (Colors.OK if self.cfg["install_ui"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
+                )
+                safe_add(self.stdscr, y + 4, left + 6, "Opcional; visor Wayland ligero (~150 MiB RAM), instalable luego con 'sovr modules install ui'", curses.A_DIM)
+
+                y_prev = y + 6
+                safe_add(self.stdscr, y_prev, left, "Vista previa de despliegue online:", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
+                safe_add(self.stdscr, y_prev + 1, left + 2, f"• Paquetes APT : {', '.join(plan['apt_packages']) or 'ninguno (100 % offline)'}"[: width - 4], curses.A_DIM)
+                safe_add(self.stdscr, y_prev + 2, left + 2, f"• Puertos red  : {', '.join(plan['nft_ports']) or 'solo base (22, 9090, 5353)'}"[: width - 4], curses.A_DIM)
+
+                safe_add(self.stdscr, y_prev + 4, left, " [ Continuar ] ", curses.color_pair(Colors.SELECTED if row == 2 else Colors.ACCENT) | curses.A_BOLD)
+                self.stdscr.refresh()
+
+                ch = self.stdscr.getch()
+                if ch in (curses.KEY_UP, ord("k")):
+                    row = (row - 1) % 3
+                elif ch in (curses.KEY_DOWN, ord("j"), 9):
+                    row = (row + 1) % 3
+                elif ch == ord(" "):
+                    if row == 0:
+                        self.cfg["install_vbox_guest"] = not self.cfg["install_vbox_guest"]
+                    elif row == 1:
+                        self.cfg["install_ui"] = not self.cfg["install_ui"]
+                        if self.cfg["install_ui"] and "ui_local" not in self.cfg["catalog"]:
+                            self.cfg["catalog"].append("ui_local")
+                        elif not self.cfg["install_ui"] and "ui_local" in self.cfg["catalog"]:
+                            self.cfg["catalog"].remove("ui_local")
+                elif ch in (10, 13, curses.KEY_ENTER):
+                    if row < 2:
+                        row += 1
+                    else:
+                        self.sync_install_plan()
+                        return 1
+                elif ch == 27:
+                    return -1
+
+        expanded: set[str] = {"ui_mgmt"}
+        vis_counts: dict[str, int] = {
+            c["id"]: (len(c["items"]) if c["id"] in expanded else 0)
+            for c in sovr_catalog.CATALOG_CATEGORIES
+        }
+        row = 0
+        scroll = 0
+
+        def build_rows(override_cat: str | None = None, override_count: int = 0) -> list[dict[str, Any]]:
+            rows: list[dict[str, Any]] = [{"kind": "vbox", "id": "vbox"}]
+            for cat in sovr_catalog.CATALOG_CATEGORIES:
+                cid = cat["id"]
+                is_open = cid in expanded
+                count = override_count if cid == override_cat else vis_counts[cid]
+                rows.append({"kind": "cat", "cat": cat, "open": is_open})
+                for item in cat["items"][:count]:
+                    rows.append({"kind": "item", "item": item, "cat_id": cid})
+            rows.append({"kind": "continue", "id": "continue"})
+            return rows
+
+        def draw_custom(rows: list[dict[str, Any]]) -> None:
+            nonlocal scroll
+            top, left, ch_h, width = draw_chrome(
+                self.stdscr, 6, self.hw_badge,
+                "[↑/↓] Mover   [→/←/Enter] Desplegar/Plegar   [Espacio] Marcar   [Esc] Atrás",
+            )
+            plan = self.sync_install_plan()
+            y = self.draw_section_title(
+                top, left, width,
+                "Catálogo Modular Online (Acordeón)",
+                f"Seleccionados: {len(self.cfg['catalog'])} elementos  ·  {len(plan['apt_packages'])} paquetes APT + {len(plan['modules'])} módulos",
+            )
+            view_h = max(6, ch_h - (y - top) - 2)
+            if row < scroll:
+                scroll = row
+            elif row >= scroll + view_h:
+                scroll = row - view_h + 1
+
+            for vi in range(view_h):
+                ri = scroll + vi
+                if ri >= len(rows):
+                    break
+                entry = rows[ri]
+                sel = ri == row
+                prefix = "▶ " if sel else "  "
+                if entry["kind"] == "vbox":
+                    mk = "[x]" if self.cfg["install_vbox_guest"] else "[ ]"
+                    attr = curses.color_pair(Colors.SELECTED if sel else (Colors.OK if self.cfg["install_vbox_guest"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD
+                    safe_add(self.stdscr, y + vi, left, f"{prefix}{mk} VirtualBox Guest Additions ({self.hw_badge})"[: width - 2], attr)
+                elif entry["kind"] == "cat":
+                    cat = entry["cat"]
+                    arrow = "▾" if entry["open"] else "▸"
+                    cnt_sel = sum(1 for it in cat["items"] if it["id"] in self.cfg["catalog"])
+                    suffix = f" ({cnt_sel}/{len(cat['items'])})"
+                    attr = curses.color_pair(Colors.SELECTED if sel else Colors.ACCENT) | curses.A_BOLD
+                    safe_add(self.stdscr, y + vi, left, f"{prefix}{arrow} {cat['label']}{suffix}"[: width - 2], attr)
+                elif entry["kind"] == "item":
+                    it = entry["item"]
+                    checked = it["id"] in self.cfg["catalog"]
+                    mk = "[x]" if checked else "[ ]"
+                    attr = curses.color_pair(Colors.SELECTED if sel else (Colors.OK if checked else Colors.SIDEBAR_PEND))
+                    if sel or checked:
+                        attr |= curses.A_BOLD
+                    safe_add(self.stdscr, y + vi, left, f"{prefix}   {mk} {it['label']}"[: width - 2], attr)
+                else:
+                    attr = curses.color_pair(Colors.SELECTED if sel else Colors.ACCENT) | curses.A_BOLD
+                    safe_add(self.stdscr, y + vi, left, " [ Continuar ] ", attr)
+
         while True:
-            top, left, _, width = draw_chrome(self.stdscr, 6, self.hw_badge, "[←/→/Tab] Botón   [Enter] Confirmar   [Esc] Atrás")
+            rows = build_rows()
+            row = min(row, len(rows) - 1)
+            draw_custom(rows)
+            self.stdscr.refresh()
+            ch = self.stdscr.getch()
+            if ch in (curses.KEY_UP, ord("k")):
+                row = (row - 1) % len(rows)
+            elif ch in (curses.KEY_DOWN, ord("j"), 9):
+                row = (row + 1) % len(rows)
+            elif ch == 27:
+                return -1
+            else:
+                cur = rows[row]
+                if cur["kind"] == "cat" and ch in (curses.KEY_RIGHT, curses.KEY_LEFT, ord(" "), 10, 13, curses.KEY_ENTER):
+                    cat = cur["cat"]
+                    cid = cat["id"]
+                    total_it = len(cat["items"])
+                    want_open = (cid not in expanded) if ch in (ord(" "), 10, 13, curses.KEY_ENTER) else (ch == curses.KEY_RIGHT)
+                    if want_open and cid not in expanded:
+                        expanded.add(cid)
+                        self.animate_step_range(
+                            lambda n, _c=cid: draw_custom(build_rows(_c, n)),
+                            0, total_it, frame_ms=18,
+                        )
+                        vis_counts[cid] = total_it
+                    elif not want_open and cid in expanded:
+                        self.animate_step_range(
+                            lambda n, _c=cid: draw_custom(build_rows(_c, n)),
+                            total_it, 0, frame_ms=18,
+                        )
+                        expanded.discard(cid)
+                        vis_counts[cid] = 0
+                elif cur["kind"] == "item" and ch in (ord(" "), 10, 13, curses.KEY_ENTER):
+                    iid = cur["item"]["id"]
+                    if iid in self.cfg["catalog"]:
+                        self.cfg["catalog"].remove(iid)
+                    else:
+                        self.cfg["catalog"].append(iid)
+                    self.cfg["install_ui"] = "ui_local" in self.cfg["catalog"]
+                elif cur["kind"] == "vbox" and ch in (ord(" "), 10, 13, curses.KEY_ENTER):
+                    self.cfg["install_vbox_guest"] = not self.cfg["install_vbox_guest"]
+                elif cur["kind"] == "continue" and ch in (10, 13, curses.KEY_ENTER):
+                    self.sync_install_plan()
+                    return 1
+
+    def step_summary(self) -> int:
+        btn = 1  # por seguridad inicia en [ Atrás ]
+        export_msg = ""
+        while True:
+            plan = self.sync_install_plan()
+            top, left, _, width = draw_chrome(self.stdscr, 7, self.hw_badge, "[←/→/Tab] Botón   [Enter] Confirmar   [Esc] Atrás")
             y = self.draw_section_title(top, left, width, "Confirmación Final Destructiva", "Revisa todos los datos antes de borrar e instalar")
 
             net_str = "DHCP automático" if self.cfg["net_mode"] == "dhcp" else f"Estática {self.cfg['net_cidr']} ({self.cfg['net_iface']}, GW {self.cfg['net_gw']})"
+            p_short = sovr_catalog.get_purpose(self.cfg["purpose"])["short"]
+            pkgs_str = ", ".join(plan["apt_packages"]) or "Ninguno (100 % offline)"
+            ports_str = ", ".join(plan["nft_ports"]) or "Solo base (22/tcp, 9090/tcp, 5353/udp)"
+            ssh_n = len(self.cfg.get("ssh_authorized_keys", []))
+            user_str = f"{self.cfg['admin_user']} (sudo; root bloqueado" + (f"; {ssh_n} clave(s) SSH)" if ssh_n else ")")
+
             rows = [
                 ("Topología ZFS", f"{self.cfg['topology']}  →  {', '.join(self.cfg['disks'])}"),
                 ("Hostname", self.cfg["hostname"]),
-                ("Usuario admin", f"{self.cfg['admin_user']} (sudo; root bloqueado)"),
+                ("Usuario admin", user_str),
                 ("Idioma / Teclado", f"{self.cfg['locale']} / {self.cfg['keymap']} ({self.cfg['timezone']})"),
                 ("Red", net_str),
-                ("VirtualBox GA", "Sí (autoinstalar Guest Additions)" if self.cfg["install_vbox_guest"] else "No"),
-                ("Módulo sovr ui", "Sí (instalar tras clonado)" if self.cfg["install_ui"] else "No (bajo demanda luego)"),
+                ("Propósito", f"{p_short}  ·  módulos: {', '.join(plan['modules']) or 'base'}"),
+                ("Paquetes online", pkgs_str[: max(20, width - 22)]),
+                ("Puertos firewall", ports_str),
+                ("VirtualBox GA / UI", f"GA: {'Sí' if self.cfg['install_vbox_guest'] else 'No'}  ·  sovr ui: {'Sí' if self.cfg['install_ui'] else 'No'}"),
             ]
             for k, v in rows:
                 safe_add(self.stdscr, y, left, f"{k:<18}:", curses.A_DIM)
-                safe_add(self.stdscr, y, left + 20, v, curses.A_BOLD)
+                safe_add(self.stdscr, y, left + 20, v[: max(10, width - 21)], curses.A_BOLD)
                 y += 1
 
             y += 1
@@ -767,17 +1123,21 @@ class InstallerApp:
 
             b0 = curses.color_pair(Colors.DANGER_BTN if btn == 0 else Colors.ERR) | curses.A_BOLD
             b1 = curses.color_pair(Colors.SELECTED if btn == 1 else Colors.ACCENT) | curses.A_BOLD
-            b2 = curses.color_pair(Colors.SELECTED if btn == 2 else Colors.SIDEBAR_PEND)
+            b2 = curses.color_pair(Colors.SELECTED if btn == 2 else Colors.ACCENT) | curses.A_BOLD
+            b3 = curses.color_pair(Colors.SELECTED if btn == 3 else Colors.SIDEBAR_PEND)
             safe_add(self.stdscr, y, left, " [ BORRAR DISCO(S) E INSTALAR ] ", b0)
-            safe_add(self.stdscr, y, left + 34, " [ Atrás ] ", b1)
-            safe_add(self.stdscr, y, left + 47, " [ Cancelar ] ", b2)
+            safe_add(self.stdscr, y, left + 33, " [ Atrás ] ", b1)
+            safe_add(self.stdscr, y, left + 45, " [ Exportar YAML ] ", b2)
+            safe_add(self.stdscr, y, left + 65, " [ Cancelar ] ", b3)
+            if export_msg:
+                safe_add(self.stdscr, y + 2, left, export_msg[: width - 2], curses.color_pair(Colors.OK) | curses.A_BOLD)
             self.stdscr.refresh()
 
             ch = self.stdscr.getch()
             if ch == curses.KEY_LEFT:
-                btn = (btn - 1) % 3
+                btn = (btn - 1) % 4
             elif ch in (curses.KEY_RIGHT, 9):
-                btn = (btn + 1) % 3
+                btn = (btn + 1) % 4
             elif ch == 27:
                 return -1
             elif ch in (10, 13, curses.KEY_ENTER):
@@ -785,9 +1145,23 @@ class InstallerApp:
                     return 1
                 if btn == 1:
                     return -1
-                return 99
+                if btn == 2:
+                    export_cfg = dict(self.cfg)
+                    if not export_cfg.get("password_hash") and export_cfg.get("password"):
+                        export_cfg["password_hash"] = hash_password_openssl(export_cfg["password"])
+                    out_yaml = "/tmp/sovr-autoinstall.yaml"
+                    try:
+                        with open(out_yaml, "w", encoding="utf-8") as fh:
+                            fh.write(sovr_catalog.dump_autoinstall_yaml(export_cfg))
+                        os.chmod(out_yaml, 0o600)
+                        export_msg = f"Perfil guardado en {out_yaml} (úsalo con --autoinstall)"
+                    except OSError as exc:
+                        export_msg = f"Error al exportar YAML: {exc}"
+                else:
+                    return 99
 
     def step_install(self) -> int:
+        self.sync_install_plan()
         payload = {k: v for k, v in self.cfg.items() if k != "password2"}
         fd, cfg_path = tempfile.mkstemp(prefix="sovr-install-", suffix=".json", dir="/run" if os.access("/run", os.W_OK) else None)
         os.chmod(cfg_path, 0o600)
@@ -795,7 +1169,9 @@ class InstallerApp:
             json.dump(payload, fh)
 
         cur_phase = 1
-        pct = 2
+        target_pct = 2
+        display_pct = 2
+        frame_idx = 0
         status_txt = APPLY_PHASES[0]
         log_lines: list[str] = []
 
@@ -816,40 +1192,60 @@ class InstallerApp:
                 line = chunk.rstrip("\r\n")
                 parsed = parse_step_line(line)
                 if parsed:
-                    cur_phase, _, pct, status_txt = parsed
+                    cur_phase, _, target_pct, status_txt = parsed
                 elif line:
                     log_lines.append(line)
-                    log_lines = log_lines[-6:]
 
-            tail_lines = read_log_tail("/var/log/sovr-install.log", 6)
-            if tail_lines:
-                log_lines = tail_lines
+            if display_pct < target_pct:
+                display_pct = min(target_pct, display_pct + max(1, (target_pct - display_pct) // 3))
+            elif display_pct > target_pct:
+                display_pct = target_pct
 
-            top, left, _, width = draw_chrome(self.stdscr, 7, self.hw_badge, "Instalación en curso — no apagues ni desconectes el equipo")
+            top, left, _, width = draw_chrome(self.stdscr, 8, self.hw_badge, "Instalación en curso — no apagues ni desconectes el equipo")
             y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.0", status_txt)
 
-            bar_w = max(20, min(52, width - 10))
-            filled = int(bar_w * max(0, min(100, pct)) / 100)
+            bar_w = max(24, width - 10)
+            filled = int(bar_w * max(0, min(100, display_pct)) / 100)
             safe_add(self.stdscr, y, left, "[", curses.color_pair(Colors.ACCENT))
             safe_add(self.stdscr, y, left + 1, " " * filled, curses.color_pair(Colors.BAR_FILL))
             safe_add(self.stdscr, y, left + 1 + filled, "·" * (bar_w - filled), curses.A_DIM)
-            safe_add(self.stdscr, y, left + 1 + bar_w, f"] {pct:3d}%", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
+            safe_add(self.stdscr, y, left + 1 + bar_w, f"] {display_pct:3d}%", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
             y += 2
 
+            spin_ch = BRAILLE_SPINNER[frame_idx % len(BRAILLE_SPINNER)]
+            frame_idx += 1
             for i, name in enumerate(APPLY_PHASES, start=1):
                 if i < cur_phase or (proc.poll() == 0 and i <= TOTAL_APPLY_PHASES):
                     tag, attr = "[OK]", curses.color_pair(Colors.OK) | curses.A_BOLD
                 elif i == cur_phase:
-                    tag, attr = "[..]", curses.color_pair(Colors.ACCENT) | curses.A_BOLD
+                    tag, attr = f"[ {spin_ch}]", curses.color_pair(Colors.ACCENT) | curses.A_BOLD
                 else:
                     tag, attr = "[  ]", curses.A_DIM
-                safe_add(self.stdscr, y, left, f"{tag} [{i}/{TOTAL_APPLY_PHASES}] {name}", attr)
+                safe_add(self.stdscr, y, left, f"{tag} [{i}/{TOTAL_APPLY_PHASES}] {name}"[: width - 2], attr)
                 y += 1
 
-            y += 1
-            safe_add(self.stdscr, y, left, "Registro en vivo (/var/log/sovr-install.log):", curses.A_DIM)
-            for idx_l, l in enumerate(log_lines, start=1):
-                safe_add(self.stdscr, y + idx_l, left, l[: width - 2], curses.A_DIM)
+            h, _w = self.stdscr.getmaxyx()
+            box_top = y + 1
+            box_bottom = h - 2
+            box_w = max(26, width)
+            inner_h = max(3, box_bottom - box_top - 1)
+            inner_w = max(20, box_w - 4)
+
+            tail_lines = read_log_tail("/var/log/sovr-install.log", max_lines=inner_h, max_bytes=max(16384, inner_h * 512))
+            if tail_lines:
+                log_lines = tail_lines[-inner_h:]
+            else:
+                log_lines = log_lines[-inner_h:]
+
+            title_hdr = "─ Registro en vivo (/var/log/sovr-install.log) "
+            top_border = "┌" + title_hdr + "─" * max(1, box_w - len(title_hdr) - 2) + "┐"
+            bot_border = "└" + "─" * max(1, box_w - 2) + "┘"
+            safe_add(self.stdscr, box_top, left, top_border[:box_w], curses.color_pair(Colors.ACCENT) | curses.A_DIM)
+            for row_i in range(inner_h):
+                txt = log_lines[row_i][:inner_w] if row_i < len(log_lines) else ""
+                row_str = f"│ {txt.ljust(inner_w)} │"
+                safe_add(self.stdscr, box_top + 1 + row_i, left, row_str[:box_w], curses.A_DIM)
+            safe_add(self.stdscr, box_top + inner_h + 1, left, bot_border[:box_w], curses.color_pair(Colors.ACCENT) | curses.A_DIM)
 
             self.stdscr.refresh()
             rc = proc.poll()
@@ -858,11 +1254,10 @@ class InstallerApp:
                 for extra in rem.splitlines():
                     parsed = parse_step_line(extra)
                     if parsed:
-                        cur_phase, _, pct, status_txt = parsed
+                        cur_phase, _, target_pct, status_txt = parsed
                     elif extra.strip():
                         log_lines.append(extra.strip())
-                        log_lines = log_lines[-6:]
-                final_tail = read_log_tail("/var/log/sovr-install.log", 6)
+                final_tail = read_log_tail("/var/log/sovr-install.log", max_lines=inner_h, max_bytes=max(16384, inner_h * 512))
                 if final_tail:
                     log_lines = final_tail
                 break
@@ -874,16 +1269,17 @@ class InstallerApp:
         btn = 0
         while True:
             if rc == 0:
-                top, left, _, width = draw_chrome(self.stdscr, 7, self.hw_badge, "[←/→/Tab] Elegir   [Enter] Confirmar")
+                top, left, _, width = draw_chrome(self.stdscr, 8, self.hw_badge, "[←/→/Tab] Elegir   [Enter] Confirmar")
                 y = self.draw_section_title(top, left, width, "Instalación Completada con Éxito", f"Pool OpenZFS zroot desplegado en {', '.join(self.cfg['disks'])}")
                 safe_add(self.stdscr, y, left, "• Entorno activo : zroot/ROOT/sovr-A (espejo base en sovr-B)", curses.color_pair(Colors.OK))
                 safe_add(self.stdscr, y + 1, left, "• Gestor UEFI    : ZFSBootMenu en EFI/SOVR y fallback BOOTX64.EFI", curses.color_pair(Colors.OK))
                 safe_add(self.stdscr, y + 2, left, f"• Administrador  : {self.cfg['admin_user']} (Panel web en :9090)", curses.color_pair(Colors.OK))
-                safe_add(self.stdscr, y + 4, left, "Retira la ISO/USB antes de arrancar desde el disco instalado.", curses.color_pair(Colors.WARN) | curses.A_BOLD)
+                safe_add(self.stdscr, y + 3, left, f"• Propósito      : {sovr_catalog.get_purpose(self.cfg['purpose'])['short']}", curses.color_pair(Colors.OK))
+                safe_add(self.stdscr, y + 5, left, "Retira la ISO/USB antes de arrancar desde el disco instalado.", curses.color_pair(Colors.WARN) | curses.A_BOLD)
                 b0 = curses.color_pair(Colors.SELECTED if btn == 0 else Colors.ACCENT) | curses.A_BOLD
                 b1 = curses.color_pair(Colors.SELECTED if btn == 1 else Colors.SIDEBAR_PEND)
-                safe_add(self.stdscr, y + 6, left, " [ Reiniciar ahora ] ", b0)
-                safe_add(self.stdscr, y + 6, left + 24, " [ Quedarme en Live ] ", b1)
+                safe_add(self.stdscr, y + 7, left, " [ Reiniciar ahora ] ", b0)
+                safe_add(self.stdscr, y + 7, left + 24, " [ Quedarme en Live ] ", b1)
                 self.stdscr.refresh()
                 ch = self.stdscr.getch()
                 if ch in (curses.KEY_LEFT, curses.KEY_RIGHT, 9):
@@ -893,11 +1289,12 @@ class InstallerApp:
                         subprocess.run(["systemctl", "reboot"], check=False)
                     return 0
             else:
-                top, left, _, width = draw_chrome(self.stdscr, 7, self.hw_badge, "[Enter/Esc] Salir")
+                top, left, _, width = draw_chrome(self.stdscr, 8, self.hw_badge, "[Enter/Esc] Salir")
                 y = self.draw_section_title(top, left, width, "Error durante la instalación", f"Código de salida {rc} · revisa /var/log/sovr-install.log")
-                for idx_l, l in enumerate(log_lines):
+                show_err = log_lines[-12:]
+                for idx_l, l in enumerate(show_err):
                     safe_add(self.stdscr, y + idx_l, left, l[: width - 2], curses.color_pair(Colors.ERR))
-                safe_add(self.stdscr, y + len(log_lines) + 2, left, " [ Salir ] ", curses.color_pair(Colors.DANGER_BTN) | curses.A_BOLD)
+                safe_add(self.stdscr, y + len(show_err) + 2, left, " [ Salir ] ", curses.color_pair(Colors.DANGER_BTN) | curses.A_BOLD)
                 self.stdscr.refresh()
                 ch = self.stdscr.getch()
                 if ch in (10, 13, curses.KEY_ENTER, 27, ord("q")):
@@ -905,7 +1302,9 @@ class InstallerApp:
 
 
 def run_self_test() -> None:
-    """Valida detección VirtualBox, parseo lsblk, validadores y marcador @@STEP sin tocar discos."""
+    """Valida catálogo, YAML, detección VirtualBox, parseo lsblk, validadores y log largo."""
+    sovr_catalog.run_self_test()
+
     vb_yes, lbl_yes = detect_virtualbox({"sys_vendor": "innotek GmbH", "product_name": "VirtualBox", "board_name": "VirtualBox"}, "")
     assert vb_yes and "VirtualBox" in lbl_yes
 
@@ -935,9 +1334,11 @@ def run_self_test() -> None:
     fd_log, tmp_log = tempfile.mkstemp(prefix="sovr-log-test-")
     try:
         with os.fdopen(fd_log, "w", encoding="utf-8") as fh:
-            fh.write("linea1\nprogreso 10%\rprogreso 50%\rprogreso 100%\n\nlinea3\nlinea4\nlinea5\nlinea6\nlinea7\nlinea8\n")
-        tail = read_log_tail(tmp_log, max_lines=6)
-        assert len(tail) == 6 and tail[0] == "linea3" and tail[-1] == "linea8", tail
+            for i in range(1, 31):
+                fh.write(f"linea_{i}\n")
+        tail20 = read_log_tail(tmp_log, max_lines=20)
+        assert len(tail20) == 20 and tail20[0] == "linea_11" and tail20[-1] == "linea_30", tail20
+
         with open(tmp_log, "w", encoding="utf-8") as fh:
             fh.write("a 1%\rb 99%\n")
         assert read_log_tail(tmp_log, max_lines=6) == ["b 99%"]

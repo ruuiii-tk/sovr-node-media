@@ -38,7 +38,11 @@ chmod 0600 /etc/ssh/sshd_config 2>/dev/null || true
 chmod 0700 /etc/cron.d /etc/cron.daily /etc/cron.weekly /etc/cron.monthly 2>/dev/null || true
 chmod 0640 /etc/audit/rules.d/90-sovr-audit.rules 2>/dev/null || true
 
-for comp in /usr/bin/gcc* /usr/bin/g++* /usr/bin/cc /usr/bin/c++ /usr/bin/as /usr/bin/ld.bfd /usr/bin/ld.gold; do
+for comp in \
+  /usr/bin/gcc* /usr/bin/g++* /usr/bin/cc /usr/bin/c++ /usr/bin/as /usr/bin/ld.bfd /usr/bin/ld.gold \
+  /usr/bin/x86_64-linux-gnu-gcc* /usr/bin/x86_64-linux-gnu-g++* /usr/bin/x86_64-linux-gnu-as \
+  /usr/bin/x86_64-linux-gnu-ld* /usr/bin/x86_64-linux-gnu-cpp* \
+  /usr/lib/gcc/x86_64-linux-gnu/*/cc1* /usr/bin/clang*; do
   if [ -e "$comp" ] && [ ! -L "$comp" ]; then
     chown root:root "$comp" 2>/dev/null || true
     chmod 0750 "$comp" 2>/dev/null || true

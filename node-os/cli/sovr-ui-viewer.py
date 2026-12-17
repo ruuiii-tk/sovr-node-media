@@ -31,9 +31,12 @@ VM_SMOOTH_CSS = """
 *, *::before, *::after {
   transition: none !important;
   animation: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  backdrop-filter: none !important;
 }
 #brand {
-  background-image: url("logo.svg") !important;
+  background-image: url("/cockpit/static/logo.svg") !important;
 }
 """
 
@@ -123,6 +126,8 @@ def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
         webview.connect("context-menu", lambda *_args: True)
 
         win = Gtk.ApplicationWindow(application=gtk_app, title="SOVR Node OS")
+        if os.environ.get("SOVR_IN_CAGE") == "1":
+            win.set_decorated(False)
         win.set_child(webview)
 
         key_ctrl = Gtk.EventControllerKey.new()
