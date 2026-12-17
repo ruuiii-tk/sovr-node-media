@@ -256,32 +256,6 @@ EXT
   systemctl try-restart cockpit.service 2>/dev/null || true
 }
 
-write_firefox_policies() {
-  mkdir -p /etc/firefox/policies /usr/share/firefox-esr/distribution
-  rm -f /etc/firefox-esr/policies/policies.json
-  local ca_block=""
-  if [ -f /etc/sovr/pki/sovr-local-ca.crt ]; then
-    ca_block=',
-    "Certificates": { "Install": ["/etc/sovr/pki/sovr-local-ca.crt"] }'
-  fi
-  cat > /etc/firefox/policies/policies.json <<EOF
-{
-  "policies": {
-    "DisableTelemetry": true,
-    "DisableFirefoxStudies": true,
-    "DisablePocket": true,
-    "DisableFirefoxAccounts": true,
-    "OverrideFirstRunPage": "",
-    "OverridePostUpdatePage": "",
-    "DontCheckDefaultBrowser": true,
-    "OfferToSaveLogins": false,
-    "ImportEnterpriseRoots": true${ca_block}
-  }
-}
-EOF
-  cp -f /etc/firefox/policies/policies.json /usr/share/firefox-esr/distribution/policies.json
-}
-
 install_vbox_guest_additions() {
   local mnt_dir iso_path ver rc=0 from_cd=0
   mnt_dir=$(mktemp -d /tmp/sovr-vboxga.XXXXXX)
@@ -343,7 +317,7 @@ install_vbox_guest_additions() {
 mod_installed() {
   local mod="$1"
   case "$mod" in
-    ui)        dpkg -s cage firefox-esr >/dev/null 2>&1 ;;
+    ui)        dpkg -s cage python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 >/dev/null 2>&1 ;;
     tfg-media) dpkg -s wireguard-tools mesa-va-drivers >/dev/null 2>&1 ;;
     cockpit)   systemctl is-enabled --quiet cockpit.socket 2>/dev/null ;;
     vbox-guest)
@@ -373,12 +347,16 @@ cmd_modules() {
       case "$mod" in
         ui)
           apt-get update
-          apt-get install -y --no-install-recommends cage firefox-esr fonts-dejavu-core libgl1-mesa-dri wlr-randr
+          apt-get install -y --no-install-recommends \
+            cage python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 glib-networking \
+            fonts-dejavu-core libgl1-mesa-dri wlr-randr
           systemctl start cockpit.socket || true
           ensure_cockpit_local_ca
-          write_firefox_policies
+          rm -f /etc/firefox/policies/policies.json \
+            /usr/share/firefox-esr/distribution/policies.json \
+            /etc/firefox-esr/policies/policies.json
           touch "${MODULES_STATE_DIR}/ui"
-          log "Módulo 'ui' instalado. Ejecuta: sovr ui"
+          log "Módulo 'ui' instalado (cage + WebKitGTK 6.0). Ejecuta: sovr ui"
           ;;
         tfg-media)
           apt-get update
@@ -412,7 +390,7 @@ NFT
       require_root modules remove "$mod"
       case "$mod" in
         ui)
-          apt-get purge -y cage firefox-esr || true
+          apt-get purge -y cage gir1.2-webkit-6.0 gir1.2-gtk-4.0 firefox-esr || true
           apt-get autoremove -y
           rm -f "${MODULES_STATE_DIR}/ui" \
             /etc/firefox/policies/policies.json \
@@ -451,59 +429,42 @@ NFT
 
 cmd_ui() {
   local target_url="${1:-https://127.0.0.1:9090}"
-  if ! command -v cage >/dev/null 2>&1 || ! command -v firefox-esr >/dev/null 2>&1; then
+  local viewer="" script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  for cand in "/usr/local/lib/sovr/sovr-ui-viewer.py" "${script_dir}/sovr-ui-viewer.py"; do
+    if [ -f "$cand" ]; then
+      viewer="$cand"
+      break
+    fi
+  done
+
+  if ! command -v cage >/dev/null 2>&1 || [ -z "$viewer" ] || ! python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("WebKit","6.0")' >/dev/null 2>&1; then
     err "El módulo gráfico mínimo no está instalado. Instálalo con: sudo sovr modules install ui"
   fi
-  export MOZ_ENABLE_WAYLAND=1
+
+  export GDK_BACKEND=wayland
   export LIBSEAT_BACKEND=logind
+  export LANG="${LANG:-es_ES.UTF-8}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 0700 "$XDG_RUNTIME_DIR"
-
-  local prof="${HOME}/.mozilla/firefox/sovr-ui"
-  mkdir -p "$prof"
-
-  cat > "${prof}/user.js" <<'JS'
-user_pref("browser.tabs.warnOnClose", false);
-user_pref("browser.tabs.warnOnCloseOtherTabs", false);
-user_pref("browser.warnOnQuit", false);
-user_pref("browser.warnOnQuitShortcut", false);
-user_pref("browser.shell.checkDefaultBrowser", false);
-user_pref("browser.sessionstore.resume_from_crash", false);
-user_pref("toolkit.cosmeticAnimations.enabled", false);
-user_pref("ui.prefersReducedMotion", 1);
-user_pref("network.captive-portal-service.enabled", false);
-user_pref("network.connectivity-service.enabled", false);
-user_pref("browser.safebrowsing.malware.enabled", false);
-user_pref("browser.safebrowsing.phishing.enabled", false);
-user_pref("browser.newtabpage.activity-stream.feeds.topsites", false);
-user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
-user_pref("datareporting.healthreport.uploadEnabled", false);
-user_pref("app.normandy.enabled", false);
-user_pref("layout.css.prefers-color-scheme.content-override", 0);
-user_pref("intl.accept_languages", "es-ES, es, en-US, en");
-user_pref("browser.startup.homepage_override.mstone", "ignore");
-JS
 
   if systemd-detect-virt --quiet 2>/dev/null; then
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
     export WLR_DRM_NO_ATOMIC=1
-    cat >> "${prof}/user.js" <<'JS'
-user_pref("gfx.webrender.software", true);
-user_pref("gfx.webrender.software.opengl", false);
-user_pref("widget.dmabuf.force-enabled", false);
-user_pref("layers.acceleration.disabled", true);
-JS
+    export GSK_RENDERER=cairo
+    export WEBKIT_DISABLE_DMABUF_RENDERER=1
+    export WEBKIT_DISABLE_COMPOSITING_MODE=1
   fi
 
   local ui_log="${XDG_RUNTIME_DIR}/sovr-ui.log"
   local rc=0
-  cage -s -- firefox-esr --kiosk --profile "$prof" --new-instance "$target_url" 2>"$ui_log" || rc=$?
+  cage -s -- python3 "$viewer" "$target_url" 2>"$ui_log" || rc=$?
   if [ "$rc" -eq 0 ]; then
     clear 2>/dev/null || true
   else
-    tail -n 10 "$ui_log" >&2 || true
+    tail -n 12 "$ui_log" >&2 || true
     return "$rc"
   fi
 }
@@ -541,7 +502,7 @@ Uso: sovr <subcomando> [argumentos]
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
                             Módulos bajo demanda: cockpit, ui, tfg-media, vbox-guest
-  ui [url]                  Arranca interfaz web kiosco (cage + firefox-esr)
+  ui [url]                  Arranca interfaz web kiosco (cage + WebKitGTK 6.0)
   doctor                    Comprobación rápida de salud, servicios y red
   --version | --help        Muestra versión o esta ayuda
 EOF

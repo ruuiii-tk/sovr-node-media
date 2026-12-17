@@ -27,4 +27,8 @@ cockpit-networkmanager
 cockpit-storaged
 cockpit-podman
 avahi-daemon
+avahi-utils
 libnss-mdns
+libpam-tmpdir
+debsums
+unattended-upgrades

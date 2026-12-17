@@ -6,4 +6,5 @@
   SOVR Node OS 1.0 (Live)  |  Kernel \r  |  \n
   Red: \4  |  Panel: https://\4:9090  |  https://\n.local:9090
   Instalar en disco: sudo sovr install  |  Estado: sovr status
+  Acceso restringido a personal autorizado. Actividad registrada.
 

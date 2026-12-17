@@ -98,6 +98,7 @@ cp -a "${SCRIPT_DIR}/grub/"*.cfg config/bootloaders/grub-pc/
 
 # CLI, instalador offline, ZFSBootMenu UEFI y guardián de batería
 install -m 0755 "${NODE_OS_DIR}/cli/sovr" config/includes.chroot/usr/local/bin/sovr
+install -m 0755 "${NODE_OS_DIR}/cli/sovr-ui-viewer.py" config/includes.chroot/usr/local/lib/sovr/sovr-ui-viewer.py
 install -m 0755 "${NODE_OS_DIR}/installer/sovr-install" config/includes.chroot/usr/local/sbin/sovr-install
 install -m 0755 "${NODE_OS_DIR}/installer/sovr-install-tui.py" config/includes.chroot/usr/local/lib/sovr/sovr-install-tui.py
 if [ ! -s "${ZBM_EFI}" ]; then
@@ -122,6 +123,7 @@ cp -a "${NODE_OS_DIR}/hardening/nftables/nftables.conf" config/includes.chroot/e
 # Branding OS y Cockpit
 cp -a "${NODE_OS_DIR}/branding/os/os-release" config/includes.chroot/etc/os-release
 cp -a "${NODE_OS_DIR}/branding/os/issue" config/includes.chroot/etc/issue
+cp -a "${NODE_OS_DIR}/branding/os/issue.net" config/includes.chroot/etc/issue.net
 cp -a "${NODE_OS_DIR}/branding/os/motd" config/includes.chroot/etc/motd
 cp -a "${NODE_OS_DIR}/branding/os/issue.installed" config/includes.chroot/usr/share/sovr-node/issue.installed
 cp -a "${NODE_OS_DIR}/branding/os/motd.installed" config/includes.chroot/usr/share/sovr-node/motd.installed
@@ -130,8 +132,10 @@ cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/
 for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/logo.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.ico" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/apple-touch-icon.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.webp" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
 done
 

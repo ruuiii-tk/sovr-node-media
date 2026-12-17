@@ -32,6 +32,23 @@ rm -f /etc/issue.d/cockpit.issue /etc/motd.d/cockpit 2>/dev/null || true
 chmod 0755 /usr/local/bin/sovr 2>/dev/null || true
 chmod 0755 /usr/local/sbin/sovr-battery-guard 2>/dev/null || true
 
+# Permisos estrictos y valores PAM/login.defs recomendados por Lynis
+chmod 0750 /etc/sudoers.d 2>/dev/null || true
+chmod 0600 /etc/ssh/sshd_config 2>/dev/null || true
+chmod 0700 /etc/cron.d /etc/cron.daily 2>/dev/null || true
+if [ -f /etc/login.defs ]; then
+  if grep -qE '^#?\s*UMASK\b' /etc/login.defs; then
+    sed -i 's/^#\?\s*UMASK.*/UMASK\t\t027/' /etc/login.defs
+  else
+    printf 'UMASK\t\t027\n' >> /etc/login.defs
+  fi
+  if grep -qE '^#?\s*SHA_CRYPT_MIN_ROUNDS\b' /etc/login.defs; then
+    sed -i 's/^#\?\s*SHA_CRYPT_MIN_ROUNDS.*/SHA_CRYPT_MIN_ROUNDS 5000/' /etc/login.defs
+  else
+    printf 'SHA_CRYPT_MIN_ROUNDS 5000\n' >> /etc/login.defs
+  fi
+fi
+
 # Habilitar servicios del servidor
 systemctl enable NetworkManager.service || true
 systemctl enable ssh.service || true
