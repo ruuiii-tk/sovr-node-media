@@ -17,4 +17,4 @@ Cada miembro del equipo registra aquí los pasos reales realizados, comandos, pr
 ```
 
 ## Índice de entradas
-- [`00-fase0-entorno-y-monorepo.md`](00-fase0-entorno-y-monorepo.md) — Monorepo, VM `SOVR-Builder` y análisis del hardware bare metal Acer A515-43.
+- [`00-fase0-entorno-y-monorepo.md`](00-fase0-entorno-y-monorepo.md) — Monorepo, VM `SOVR-Builder` y requisitos de hardware bare metal x86_64.

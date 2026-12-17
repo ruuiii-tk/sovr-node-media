@@ -116,3 +116,9 @@ body.login-pf .login-button:hover {
   background-color: var(--sovr-cyan) !important;
   border-color: var(--sovr-cyan) !important;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  #brand {
+    background-image: url("logo.svg");
+  }
+}

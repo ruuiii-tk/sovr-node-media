@@ -27,7 +27,32 @@ def is_loopback_host(host: str | None) -> bool:
     return (host or "").strip().lower() in LOOPBACK_HOSTS
 
 
-def launch_viewer(target_url: str) -> int:
+VM_SMOOTH_CSS = """
+*, *::before, *::after {
+  transition: none !important;
+  animation: none !important;
+}
+#brand {
+  background-image: url("logo.svg") !important;
+}
+"""
+
+
+def parse_args(argv: list[str]) -> tuple[bool, str]:
+    """Extrae flags (--vm) y normaliza la URL objetivo desde argv."""
+    vm_mode = False
+    raw_url: str | None = None
+    for arg in argv:
+        if arg == "--vm":
+            vm_mode = True
+        elif arg == "--self-test":
+            continue
+        elif raw_url is None:
+            raw_url = arg
+    return vm_mode, normalize_target_url(raw_url)
+
+
+def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -48,6 +73,14 @@ def launch_viewer(target_url: str) -> int:
         if gtk_settings is not None:
             gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
 
+        display = Gdk.Display.get_default()
+        if display is not None:
+            css_provider = Gtk.CssProvider()
+            css_provider.load_from_data(b"window, window.background { background-color: #101216; }")
+            Gtk.StyleContext.add_provider_for_display(
+                display, css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
         session = WebKit.NetworkSession.new(data_dir, cache_dir)
         session.set_tls_errors_policy(WebKit.TLSErrorsPolicy.FAIL)
 
@@ -55,6 +88,18 @@ def launch_viewer(target_url: str) -> int:
         bg = Gdk.RGBA()
         if bg.parse("#101216"):
             webview.set_background_color(bg)
+
+        if vm_mode:
+            ucm = webview.get_user_content_manager()
+            if ucm is not None:
+                sheet = WebKit.UserStyleSheet(
+                    VM_SMOOTH_CSS,
+                    WebKit.UserContentInjectedFrames.ALL_FRAMES,
+                    WebKit.UserStyleLevel.USER,
+                    None,
+                    None,
+                )
+                ucm.add_style_sheet(sheet)
 
         settings = webview.get_settings()
         settings.set_enable_developer_extras(False)
@@ -105,7 +150,8 @@ def launch_viewer(target_url: str) -> int:
 
         key_ctrl.connect("key-pressed", on_key_pressed)
         win.add_controller(key_ctrl)
-        win.fullscreen()
+        if os.environ.get("SOVR_IN_CAGE") != "1":
+            win.fullscreen()
         win.present()
         webview.grab_focus()
         webview.load_uri(target_url)
@@ -125,6 +171,8 @@ def run_self_test() -> None:
     assert is_loopback_host("127.0.0.1")
     assert is_loopback_host("localhost")
     assert not is_loopback_host("example.com")
+    assert parse_args(["--vm", "https://127.0.0.1:9090"]) == (True, "https://127.0.0.1:9090")
+    assert parse_args([]) == (False, DEFAULT_URL)
     print("VIEWER_SELF_TEST_OK")
 
 
@@ -132,9 +180,8 @@ def main() -> int:
     if "--self-test" in sys.argv:
         run_self_test()
         return 0
-    raw_url = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_URL
-    target_url = normalize_target_url(raw_url)
-    return launch_viewer(target_url)
+    vm_mode, target_url = parse_args(sys.argv[1:])
+    return launch_viewer(target_url, vm_mode=vm_mode)
 
 
 if __name__ == "__main__":

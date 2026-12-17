@@ -16,5 +16,5 @@
   - Pacta Clara y atribución transparente de software libre base.
   - Selección regional (idioma `es_ES.UTF-8`/`en_US.UTF-8`, teclado `es`/`us`, zona horaria), topología OpenZFS (**1 disco** o **Mirror RAID-1 de 2 discos**) y usuario administrador con bloqueo de `root`.
   - Particionado GPT (`512M` `EF00` + `BF00` ZFS), pool `zroot` (`ashift=12`, `autotrim=on`, `compression=zstd`, `compatibility=openzfs-2.2-linux`) y separación estricta `zroot/ROOT/sovr-A|B` frente a `zroot/DATA/{home,containers,mysql[16K],media[1M],backups}`.
-  - Clonado 100 % offline desde `filesystem.squashfs`, purga de paquetes exclusivos Live, creación de clon base `@base-install → zroot/ROOT/sovr-B` y despliegue de **`ZFSBootMenu v3.1.0`** en doble ruta (`/EFI/SOVR/zfsbootmenu.efi` + fallback Acer InsydeH2O `/EFI/BOOT/BOOTX64.EFI`).
+  - Clonado 100 % offline desde `filesystem.squashfs`, purga de paquetes exclusivos Live, creación de clon base `@base-install → zroot/ROOT/sovr-B` y despliegue de **`ZFSBootMenu v3.1.0`** en doble ruta (`/EFI/SOVR/zfsbootmenu.efi` + fallback UEFI universal `/EFI/BOOT/BOOTX64.EFI`).
 - **Gestión CLI A/B (`sovr ab`):** `status`, `list`, `clone`, `activate`, `rollback` y `delete` completos sobre `zroot/ROOT/*`.

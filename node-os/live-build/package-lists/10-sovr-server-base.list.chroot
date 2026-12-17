@@ -32,3 +32,10 @@ libnss-mdns
 libpam-tmpdir
 debsums
 unattended-upgrades
+auditd
+aide
+rkhunter
+needrestart
+libpam-pwquality
+acct
+sysstat

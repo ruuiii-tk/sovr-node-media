@@ -369,7 +369,7 @@ add rule inet sovr_filter input udp dport 51820 accept
 NFT
           systemctl reload nftables 2>/dev/null || nft -f /etc/nftables.conf || true
           touch "${MODULES_STATE_DIR}/tfg-media"
-          log "Módulo 'tfg-media' instalado (WireGuard + VA-API Vega 8 + reglas 443/51820)."
+          log "Módulo 'tfg-media' instalado (WireGuard + aceleración VA-API + reglas 443/51820)."
           ;;
         cockpit)
           systemctl enable --now cockpit.socket
@@ -446,21 +446,25 @@ cmd_ui() {
   export LIBSEAT_BACKEND=logind
   export LANG="${LANG:-es_ES.UTF-8}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  export SOVR_IN_CAGE=1
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 0700 "$XDG_RUNTIME_DIR"
 
+  local viewer_args=()
   if systemd-detect-virt --quiet 2>/dev/null; then
     export WLR_RENDERER=pixman
     export WLR_NO_HARDWARE_CURSORS=1
     export WLR_DRM_NO_ATOMIC=1
     export GSK_RENDERER=cairo
+    export LIBGL_ALWAYS_SOFTWARE=1
     export WEBKIT_DISABLE_DMABUF_RENDERER=1
-    export WEBKIT_DISABLE_COMPOSITING_MODE=1
+    export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
+    viewer_args+=(--vm)
   fi
 
   local ui_log="${XDG_RUNTIME_DIR}/sovr-ui.log"
   local rc=0
-  cage -s -- python3 "$viewer" "$target_url" 2>"$ui_log" || rc=$?
+  cage -s -- python3 "$viewer" "${viewer_args[@]}" "$target_url" 2>"$ui_log" || rc=$?
   if [ "$rc" -eq 0 ]; then
     clear 2>/dev/null || true
   else

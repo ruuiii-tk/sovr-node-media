@@ -21,6 +21,6 @@ Referencia oficial: `ProyectoIntermodular-ASIR.pdf` y `Plantilla_Proyecto Interm
 | **RA-07** | **GBD / ASGBD** (Bases de Datos) | Diseño relacional normalizado de 5 tablas en MySQL/MariaDB, cuentas con privilegios mínimos y prevención SQLi. | Pendiente cotejar número RA |
 | **RA-08** | **ASGBD** (Admin. SGBD) | Copias de seguridad automatizadas de BD (`mysqldump`/snapshots ZFS) con prueba documentada de restauración (`restore`). | Pendiente cotejar número RA |
 | **RA-09** | **IAW** (Implantación Apps Web) | Portal cliente Sovereign UI integrado con API REST Java 21 + Maven + Javalin y scheduler de caducidad. | Pendiente cotejar número RA |
-| **RA-10** | **SAD + FHW** (Seguridad / HW) | Hardening (`nftables`, Fail2Ban, AppArmor, SSH key-only, Lynis), despliegue en bare metal Acer A515-43 y **rollback A/B con `ZFSBootMenu`**. | Pendiente cotejar número RA |
+| **RA-10** | **SAD + FHW** (Seguridad / HW) | Hardening (`nftables`, Fail2Ban, AppArmor, SSH key-only, Lynis), despliegue en hardware bare metal x86_64 y **rollback A/B con `ZFSBootMenu`**. | Pendiente cotejar número RA |
 
 > \* **Nota académica:** Antes de entregar la memoria final (apartados 4.2 y 4.3), se sustituirá cada `RA-XX` provisional por el código exacto (`RA1`, `RA2`...) de las programaciones oficiales de 2º ASIR del centro.

@@ -35,17 +35,61 @@ chmod 0755 /usr/local/sbin/sovr-battery-guard 2>/dev/null || true
 # Permisos estrictos y valores PAM/login.defs recomendados por Lynis
 chmod 0750 /etc/sudoers.d 2>/dev/null || true
 chmod 0600 /etc/ssh/sshd_config 2>/dev/null || true
-chmod 0700 /etc/cron.d /etc/cron.daily 2>/dev/null || true
-if [ -f /etc/login.defs ]; then
-  if grep -qE '^#?\s*UMASK\b' /etc/login.defs; then
-    sed -i 's/^#\?\s*UMASK.*/UMASK\t\t027/' /etc/login.defs
-  else
-    printf 'UMASK\t\t027\n' >> /etc/login.defs
+chmod 0700 /etc/cron.d /etc/cron.daily /etc/cron.weekly /etc/cron.monthly 2>/dev/null || true
+chmod 0640 /etc/audit/rules.d/90-sovr-audit.rules 2>/dev/null || true
+
+for comp in /usr/bin/gcc* /usr/bin/g++* /usr/bin/cc /usr/bin/c++ /usr/bin/as /usr/bin/ld.bfd /usr/bin/ld.gold; do
+  if [ -e "$comp" ] && [ ! -L "$comp" ]; then
+    chown root:root "$comp" 2>/dev/null || true
+    chmod 0750 "$comp" 2>/dev/null || true
   fi
-  if grep -qE '^#?\s*SHA_CRYPT_MIN_ROUNDS\b' /etc/login.defs; then
-    sed -i 's/^#\?\s*SHA_CRYPT_MIN_ROUNDS.*/SHA_CRYPT_MIN_ROUNDS 5000/' /etc/login.defs
+done
+
+set_login_def() {
+  local key="$1" val="$2"
+  [ -f /etc/login.defs ] || return 0
+  if grep -qE "^#?\\s*${key}\\b" /etc/login.defs; then
+    sed -i "s/^#\\?\\s*${key}.*/${key}\\t\\t${val}/" /etc/login.defs
   else
-    printf 'SHA_CRYPT_MIN_ROUNDS 5000\n' >> /etc/login.defs
+    printf '%s\t\t%s\n' "$key" "$val" >> /etc/login.defs
+  fi
+}
+
+set_login_def UMASK 027
+set_login_def SHA_CRYPT_MIN_ROUNDS 5000
+set_login_def PASS_MIN_DAYS 1
+set_login_def PASS_MAX_DAYS 365
+set_login_def PASS_WARN_AGE 14
+
+for rcfile in /etc/profile /etc/bash.bashrc; do
+  if [ -f "$rcfile" ] && ! grep -qE '^\s*umask\s+027\b' "$rcfile"; then
+    printf '\numask 027\n' >> "$rcfile"
+  fi
+done
+
+if [ -f /etc/default/debsums ]; then
+  if grep -qE '^#?\s*CRON_CHECK=' /etc/default/debsums; then
+    sed -i 's/^#\?\s*CRON_CHECK=.*/CRON_CHECK=weekly/' /etc/default/debsums
+  else
+    printf 'CRON_CHECK=weekly\n' >> /etc/default/debsums
+  fi
+fi
+
+if [ -f /etc/default/sysstat ]; then
+  if grep -qE '^#?\s*ENABLED=' /etc/default/sysstat; then
+    sed -i 's/^#\?\s*ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
+  else
+    printf 'ENABLED="true"\n' >> /etc/default/sysstat
+  fi
+fi
+
+if [ -f /etc/default/rkhunter ]; then
+  sed -i 's/^#\?\s*CRON_DAILY_RUN=.*/CRON_DAILY_RUN="false"/' /etc/default/rkhunter || true
+  sed -i 's/^#\?\s*CRON_DB_UPDATE=.*/CRON_DB_UPDATE="false"/' /etc/default/rkhunter || true
+  if grep -qE '^#?\s*APT_AUTOGEN=' /etc/default/rkhunter; then
+    sed -i 's/^#\?\s*APT_AUTOGEN=.*/APT_AUTOGEN="true"/' /etc/default/rkhunter
+  else
+    printf 'APT_AUTOGEN="true"\n' >> /etc/default/rkhunter
   fi
 fi
 
@@ -58,3 +102,7 @@ systemctl enable apparmor.service || true
 systemctl enable fail2ban.service || true
 systemctl enable sovr-battery-guard.timer || true
 systemctl enable avahi-daemon.service || true
+systemctl enable auditd.service || true
+systemctl enable acct.service || true
+systemctl enable sysstat.service || true
+systemctl enable sysstat-collect.timer || true

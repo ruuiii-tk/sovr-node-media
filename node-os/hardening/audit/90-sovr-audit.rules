@@ -1,0 +1,18 @@
+# Reglas de auditoría mínimas de SOVR Node OS (identidad, privilegios, SSH y firewall)
+-D
+-b 4096
+-f 1
+-i
+
+-w /etc/passwd -p wa -k sovr_identity
+-w /etc/group -p wa -k sovr_identity
+-w /etc/shadow -p wa -k sovr_identity
+-w /etc/gshadow -p wa -k sovr_identity
+-w /etc/sudoers -p wa -k sovr_sudoers
+-w /etc/sudoers.d/ -p wa -k sovr_sudoers
+-w /etc/ssh/sshd_config -p wa -k sovr_sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sovr_sshd
+-w /etc/nftables.conf -p wa -k sovr_firewall
+-w /etc/nftables.d/ -p wa -k sovr_firewall
+-w /var/log/faillog -p wa -k sovr_logins
+-w /var/log/lastlog -p wa -k sovr_logins

@@ -909,7 +909,7 @@ def run_self_test() -> None:
     vb_yes, lbl_yes = detect_virtualbox({"sys_vendor": "innotek GmbH", "product_name": "VirtualBox", "board_name": "VirtualBox"}, "")
     assert vb_yes and "VirtualBox" in lbl_yes
 
-    vb_no, _ = detect_virtualbox({"sys_vendor": "Acer", "product_name": "Aspire A515-43", "board_name": "Grumpy_PK"}, "none")
+    vb_no, _ = detect_virtualbox({"sys_vendor": "SOVR Systems", "product_name": "SOVR Node Generic", "board_name": "X86_64_MAINBOARD"}, "none")
     assert not vb_no
 
     sample_lsblk = "\n".join([

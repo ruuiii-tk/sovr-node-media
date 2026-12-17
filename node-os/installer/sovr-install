@@ -229,12 +229,15 @@ PY
   zfs mount zroot/ROOT/sovr-A
 
   zfs create -o mountpoint=none -o canmount=off zroot/DATA
-  zfs create -o mountpoint=/home zroot/DATA/home
+  zfs create -o mountpoint=/home -o setuid=off -o devices=off zroot/DATA/home
   zfs create -o mountpoint=/var/lib/containers zroot/DATA/containers
-  zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput zroot/DATA/mysql
-  zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 zroot/DATA/media
-  zfs create -o mountpoint=/var/backups/sovr zroot/DATA/backups
+  zfs create -o mountpoint=/var/lib/sovr/mysql -o recordsize=16K -o logbias=throughput -o setuid=off -o devices=off zroot/DATA/mysql
+  zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 -o setuid=off -o devices=off -o exec=off zroot/DATA/media
+  zfs create -o mountpoint=/var/backups/sovr -o setuid=off -o devices=off -o exec=off zroot/DATA/backups
+  zfs create -o mountpoint=/var/log -o setuid=off -o devices=off -o exec=off zroot/DATA/log
+  zfs create -o mountpoint=/var/tmp -o setuid=off -o devices=off zroot/DATA/vartmp
   zfs mount -a
+  chmod 1777 "${TARGET}/var/tmp"
 
   emit_step 4 50 "Clonando sistema base desde Live squashfs..."
   unsquashfs -f -d "$TARGET" "$SQUASHFS" >>"$LOG_FILE" 2>&1
@@ -261,7 +264,9 @@ PY
   EFI_UUID=$(blkid -s UUID -o value "${EFI_PARTS[0]}")
   cat > "${TARGET}/etc/fstab" <<EOF
 # SOVR Node OS — Sistema raíz montado vía OpenZFS (zroot/ROOT/sovr-*)
-UUID=${EFI_UUID}  /boot/efi  vfat  umask=0077,nofail  0  1
+UUID=${EFI_UUID}  /boot/efi  vfat   umask=0077,nofail               0  1
+tmpfs             /dev/shm   tmpfs  defaults,nodev,nosuid,noexec    0  0
+tmpfs             /tmp       tmpfs  defaults,nodev,nosuid,mode=1777 0  0
 EOF
 
   echo "$NODE_HOST" > "${TARGET}/etc/hostname"
@@ -339,6 +344,8 @@ passwd -l root
 
 ssh-keygen -A || true
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
+command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 || true
+command -v rkhunter >/dev/null 2>&1 && rkhunter --propupd >/dev/null 2>&1 || true
 EOF
   chmod +x "${TARGET}/tmp/sovr-postinstall.sh"
   SOVR_ADMIN_PASS="$PASS1" chroot "$TARGET" /tmp/sovr-postinstall.sh >>"$LOG_FILE" 2>&1

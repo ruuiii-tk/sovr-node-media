@@ -5,3 +5,14 @@ ConditionPathExistsGlob=/sys/class/power_supply/BAT*
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/sovr-battery-guard
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
