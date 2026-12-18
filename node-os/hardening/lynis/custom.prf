@@ -8,8 +8,8 @@ skip-test=FIRE-4512
 #    para OpenZFS, contenedores rootless (overlay/tun) y WireGuard bajo demanda.
 skip-test=KRNL-6000:kernel.modules_disabled
 #
-# 3. FILE-6310: /var/lib/dpkg debe residir dentro del BE A/B (zroot/ROOT/sovr-*) para
-#    garantizar rollbacks atómicos coherentes; los datos pesados (/var/log, /var/tmp,
-#    /var/cache, /var/lib/containers, /var/lib/sovr/mysql y /var/backups/sovr) sí están
-#    aislados en datasets dedicados de zroot/DATA/*.
-skip-test=FILE-6310
+# 3. Nota arquitectónica sobre /var (FILE-6310): no omitimos FILE-6310 para conservar
+#    los puntos [ OK ] de /home y /tmp. /var/lib/dpkg reside en el BE A/B
+#    (zroot/ROOT/sovr-*) para rollbacks atómicos, mientras que /var/log, /var/tmp,
+#    /var/cache, /var/lib/containers, /var/lib/sovr/mysql y /var/backups/sovr
+#    están aislados en datasets dedicados de zroot/DATA/*.
