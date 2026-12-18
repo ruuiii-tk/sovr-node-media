@@ -335,6 +335,7 @@ mod_installed() {
     ui)        dpkg -s cage python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 >/dev/null 2>&1 ;;
     tfg-media) dpkg -s wireguard-tools mesa-va-drivers >/dev/null 2>&1 ;;
     cockpit)   systemctl is-enabled --quiet cockpit.socket 2>/dev/null ;;
+    files)     dpkg -s cockpit-files >/dev/null 2>&1 ;;
     vbox-guest)
       command -v VBoxService >/dev/null 2>&1 || [ -x /usr/sbin/VBoxService ] || ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1
       ;;
@@ -342,12 +343,26 @@ mod_installed() {
   esac
 }
 
+ensure_trixie_backports() {
+  local src="/etc/apt/sources.list.d/sovr-backports.sources"
+  [ -f "$src" ] && return 0
+  mkdir -p /etc/apt/sources.list.d
+  cat > "$src" <<'SRC'
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SRC
+  chmod 0644 "$src"
+}
+
 cmd_modules() {
   local action="${1:-list}"
   local mod="${2:-}"
   case "$action" in
     list)
-      for m in cockpit ui tfg-media vbox-guest; do
+      for m in cockpit files ui tfg-media vbox-guest; do
         if mod_installed "$m"; then
           printf '  [instalado]  %s\n' "$m"
         else
@@ -391,13 +406,21 @@ NFT
           touch "${MODULES_STATE_DIR}/cockpit"
           log "Cockpit activado en :9090."
           ;;
+        files)
+          ensure_trixie_backports
+          apt-get update
+          apt-get install -y -t trixie-backports --no-install-recommends cockpit-files
+          systemctl try-restart cockpit.service 2>/dev/null || true
+          touch "${MODULES_STATE_DIR}/files"
+          log "Módulo 'files' (cockpit-files) instalado. Recarga Cockpit para ver 'Archivos' en el menú lateral."
+          ;;
         vbox-guest)
           install_vbox_guest_additions
           touch "${MODULES_STATE_DIR}/vbox-guest"
           log "VirtualBox Guest Additions instaladas. Reinicia la VM si cambiaste de versión."
           ;;
         *)
-          err "Módulo desconocido '$mod'. Disponibles: cockpit, ui, tfg-media, vbox-guest"
+          err "Módulo desconocido '$mod'. Disponibles: cockpit, files, ui, tfg-media, vbox-guest"
           ;;
       esac
       ;;
@@ -422,6 +445,11 @@ NFT
           systemctl disable --now cockpit.socket
           rm -f "${MODULES_STATE_DIR}/cockpit"
           ;;
+        files)
+          apt-get purge -y cockpit-files || true
+          apt-get autoremove -y
+          rm -f "${MODULES_STATE_DIR}/files"
+          ;;
         vbox-guest)
           systemctl disable --now sovr-vbox-drm.service 2>/dev/null || true
           rm -f /etc/systemd/system/sovr-vbox-drm.service
@@ -437,7 +465,7 @@ NFT
       esac
       ;;
     *)
-      err "Uso: sovr modules <list|install|remove> [cockpit|ui|tfg-media|vbox-guest]"
+      err "Uso: sovr modules <list|install|remove> [cockpit|files|ui|tfg-media|vbox-guest]"
       ;;
   esac
 }
@@ -727,7 +755,7 @@ Uso: sovr <subcomando> [argumentos]
   ca export [archivo|-]     Exporta la CA local TLS de SOVR para navegadores clientes
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
-                            Módulos bajo demanda: cockpit, ui, tfg-media, vbox-guest
+                            Módulos bajo demanda: cockpit, files, ui, tfg-media, vbox-guest
   ui [url]                  Arranca interfaz web kiosco (cage + WebKitGTK 6.0)
   security [--audit]        Resumen de hardening y auditoría Lynis opcional
   ssh <status|key-only on|off>

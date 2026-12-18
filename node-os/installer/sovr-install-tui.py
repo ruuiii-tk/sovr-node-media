@@ -1332,7 +1332,12 @@ class InstallerApp:
                 y = self.draw_section_title(top, left, width, "Instalación Completada con Éxito", f"Pool OpenZFS zroot desplegado en {', '.join(self.cfg['disks'])}")
                 safe_add(self.stdscr, y, left, "• Entorno activo : zroot/ROOT/sovr-A (espejo base en sovr-B)", curses.color_pair(Colors.OK))
                 safe_add(self.stdscr, y + 1, left, "• Gestor UEFI    : ZFSBootMenu en EFI/SOVR y fallback BOOTX64.EFI", curses.color_pair(Colors.OK))
-                safe_add(self.stdscr, y + 2, left, f"• Administrador  : {self.cfg['admin_user']} (Panel web en :9090)", curses.color_pair(Colors.OK))
+                panel_host = (
+                    self.cfg["net_cidr"].split("/")[0]
+                    if self.cfg.get("net_mode") == "static" and self.cfg.get("net_cidr")
+                    else f"{self.cfg['hostname']}.local"
+                )
+                safe_add(self.stdscr, y + 2, left, f"• Administrador  : {self.cfg['admin_user']} (https://{panel_host}:9090)", curses.color_pair(Colors.OK))
                 safe_add(self.stdscr, y + 3, left, f"• Propósito      : {sovr_catalog.get_purpose(self.cfg['purpose'])['short']}", curses.color_pair(Colors.OK))
                 safe_add(self.stdscr, y + 5, left, "Retira la ISO/USB antes de arrancar desde el disco instalado.", curses.color_pair(Colors.WARN) | curses.A_BOLD)
                 b0 = curses.color_pair(Colors.SELECTED if btn == 0 else Colors.ACCENT) | curses.A_BOLD

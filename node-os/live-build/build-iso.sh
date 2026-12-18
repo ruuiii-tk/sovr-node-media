@@ -86,6 +86,7 @@ mkdir -p \
   config/includes.chroot/usr/share/pam-configs \
   config/includes.chroot/etc/aide/aide.conf.d \
   config/includes.chroot/etc/apt \
+  config/includes.chroot/etc/apt/sources.list.d \
   config/includes.chroot/etc/lynis \
   config/includes.chroot/etc/audit/rules.d \
   config/includes.chroot/etc/profile.d \
@@ -135,6 +136,7 @@ install -m 0644 "${NODE_OS_DIR}/hardening/pam/faillock.conf" config/includes.chr
 cp -a "${NODE_OS_DIR}/hardening/pam/pam-configs/"* config/includes.chroot/usr/share/pam-configs/
 install -m 0644 "${NODE_OS_DIR}/hardening/aide/99_sovr_exclude" config/includes.chroot/etc/aide/aide.conf.d/99_sovr_exclude
 install -m 0644 "${NODE_OS_DIR}/hardening/apt/listchanges.conf" config/includes.chroot/etc/apt/listchanges.conf
+install -m 0644 "${NODE_OS_DIR}/hardening/apt/sovr-backports.sources" config/includes.chroot/etc/apt/sources.list.d/sovr-backports.sources
 install -m 0644 "${NODE_OS_DIR}/hardening/lynis/custom.prf" config/includes.chroot/etc/lynis/custom.prf
 install -m 0640 "${NODE_OS_DIR}/hardening/audit/90-sovr-audit.rules" config/includes.chroot/etc/audit/rules.d/90-sovr-audit.rules
 install -m 0644 "${NODE_OS_DIR}/hardening/profile.d/90-sovr-shell.sh" config/includes.chroot/etc/profile.d/90-sovr-shell.sh
@@ -157,6 +159,7 @@ for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/favicon.ico" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/apple-touch-icon.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
+  cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-intro.webp" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/sovr-logo-static.png" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
 done

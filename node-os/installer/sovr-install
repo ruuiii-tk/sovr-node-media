@@ -447,6 +447,7 @@ EOF
     [[ "$svc" =~ ^[a-zA-Z0-9_.@-]+$ ]] && chroot "$TARGET" systemctl enable "$svc" >>"$LOG_FILE" 2>&1 || true
   done
   chroot "$TARGET" bash -c 'command -v rkhunter >/dev/null 2>&1 && rkhunter --propupd >/dev/null 2>&1 || true'
+  chroot "$TARGET" bash -c 'command -v aideinit >/dev/null 2>&1 && aideinit -y -f >/dev/null 2>&1 || true'
   chroot "$TARGET" update-initramfs -u -k all >>"$LOG_FILE" 2>&1
   restore_chroot_env
 

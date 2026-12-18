@@ -142,3 +142,11 @@ systemctl enable auditd.service || true
 systemctl enable acct.service || true
 systemctl enable sysstat.service || true
 systemctl enable sysstat-collect.timer || true
+
+# Explorador web oficial de archivos para Cockpit (desde trixie-backports)
+if [ -f /etc/apt/sources.list.d/sovr-backports.sources ]; then
+  if DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 && \
+     DEBIAN_FRONTEND=noninteractive apt-get install -y -t trixie-backports --no-install-recommends cockpit-files >/dev/null 2>&1; then
+    touch /var/lib/sovr/modules/files
+  fi
+fi

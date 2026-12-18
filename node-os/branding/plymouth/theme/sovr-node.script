@@ -113,7 +113,14 @@ fun str_contains(hay, needle) {
   nlen = needle.Length();
   if (nlen == 0 || hlen < nlen) return 0;
   for (i = 0; i <= hlen - nlen; i++) {
-    if (hay.SubString(i, nlen) == needle) return 1;
+    matched = 1;
+    for (j = 0; j < nlen; j++) {
+      if (hay.CharAt(i + j) != needle.CharAt(j)) {
+        matched = 0;
+        break;
+      }
+    }
+    if (matched) return 1;
   }
   return 0;
 }
@@ -142,7 +149,7 @@ fun set_status_line(raw_text, force_prompt) {
   if ((is_power_mode || phase == "outro") && !is_prompt) return;
   if (is_prompt) {
     prompt_active = 1;
-    if (str_contains(clean, "remove") && str_contains(clean, "medium")) {
+    if ((str_contains(clean, "remove") && str_contains(clean, "medium")) || str_contains(clean, "live-medium")) {
       clean = "Retira el medio de instalación y pulsa ENTER";
     }
     txt_img = Image.Text(clean, 0.94, 0.96, 1.0, 1.0, "Monospace 10");
@@ -185,7 +192,7 @@ fun status_callback(status) {
 
 fun message_callback(msg) {
   if (msg == "__SOVR_OUTRO__") return;
-  set_status_line(msg, 0);
+  set_status_line(msg, 1);
 }
 
 fun question_callback(prompt, entry) {

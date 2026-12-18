@@ -68,13 +68,15 @@ html.pf-v6-theme-dark {
   height: auto;
   aspect-ratio: 780 / 198;
   margin: 0 auto 1rem auto;
-  background-image: url("sovr-intro.webp");
+  background-image: url("sovr-intro.png");
   background-repeat: no-repeat;
   background-position: center center;
   background-size: contain;
   color: transparent !important;
   font-size: 0 !important;
   filter: var(--sovr-brand-filter);
+  transform: translateZ(0);
+  will-change: transform;
 }
 
 #brand::before {
