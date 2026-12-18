@@ -87,12 +87,15 @@ mkdir -p \
   config/includes.chroot/etc/aide/aide.conf.d \
   config/includes.chroot/etc/apt \
   config/includes.chroot/etc/apt/sources.list.d \
+  config/includes.chroot/etc/usbguard \
   config/includes.chroot/etc/lynis \
   config/includes.chroot/etc/audit/rules.d \
   config/includes.chroot/etc/profile.d \
   config/includes.chroot/etc/initramfs-tools/hooks \
   config/includes.chroot/etc/initramfs-tools/scripts/init-top \
   config/includes.chroot/etc/cockpit \
+  config/includes.chroot/usr/share/sovr-node/cockpit-overrides \
+  config/includes.chroot/usr/share/cockpit/sovr-control \
   config/includes.chroot/usr/share/cockpit/branding/default \
   config/includes.chroot/usr/share/cockpit/branding/sovr-node \
   config/includes.chroot/usr/share/plymouth/themes/sovr-node \
@@ -138,6 +141,7 @@ install -m 0644 "${NODE_OS_DIR}/hardening/aide/99_sovr_exclude" config/includes.
 install -m 0644 "${NODE_OS_DIR}/hardening/apt/listchanges.conf" config/includes.chroot/etc/apt/listchanges.conf
 install -m 0644 "${NODE_OS_DIR}/hardening/apt/sovr-backports.sources" config/includes.chroot/etc/apt/sources.list.d/sovr-backports.sources
 install -m 0644 "${NODE_OS_DIR}/hardening/lynis/custom.prf" config/includes.chroot/etc/lynis/custom.prf
+install -m 0600 "${NODE_OS_DIR}/hardening/usbguard/rules.conf" config/includes.chroot/etc/usbguard/rules.conf
 install -m 0640 "${NODE_OS_DIR}/hardening/audit/90-sovr-audit.rules" config/includes.chroot/etc/audit/rules.d/90-sovr-audit.rules
 install -m 0644 "${NODE_OS_DIR}/hardening/profile.d/90-sovr-shell.sh" config/includes.chroot/etc/profile.d/90-sovr-shell.sh
 cp -a "${NODE_OS_DIR}/hardening/systemd/"*.service.d config/includes.chroot/etc/systemd/system/
@@ -152,6 +156,9 @@ cp -a "${NODE_OS_DIR}/branding/os/issue.installed" config/includes.chroot/usr/sh
 cp -a "${NODE_OS_DIR}/branding/os/motd.installed" config/includes.chroot/usr/share/sovr-node/motd.installed
 cp -a "${NODE_OS_DIR}/branding/os/initramfs-modules" config/includes.chroot/etc/initramfs-tools/modules
 cp -a "${NODE_OS_DIR}/branding/cockpit/cockpit.conf" config/includes.chroot/etc/cockpit/cockpit.conf
+cp -a "${NODE_OS_DIR}/branding/cockpit/overrides/"*.override.json config/includes.chroot/usr/share/sovr-node/cockpit-overrides/
+cp -a "${NODE_OS_DIR}/branding/cockpit/overrides/"*.override.json config/includes.chroot/etc/cockpit/
+rsync -a --delete "${NODE_OS_DIR}/cockpit/sovr-control/" config/includes.chroot/usr/share/cockpit/sovr-control/
 for bdir in default sovr-node; do
   cp -a "${NODE_OS_DIR}/branding/cockpit/branding.css" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"
   cp -a "${NODE_OS_DIR}/branding/cockpit/logo.svg" "config/includes.chroot/usr/share/cockpit/branding/${bdir}/"

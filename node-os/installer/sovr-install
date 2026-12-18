@@ -267,7 +267,7 @@ PY
   zfs create -o mountpoint=/srv/sovr/media -o recordsize=1M -o compression=lz4 -o setuid=off -o devices=off -o exec=off zroot/DATA/media
   zfs create -o mountpoint=/var/backups/sovr -o setuid=off -o devices=off -o exec=off zroot/DATA/backups
   zfs create -o mountpoint=/var/log -o setuid=off -o devices=off -o exec=off zroot/DATA/log
-  zfs create -o mountpoint=/var/tmp -o setuid=off -o devices=off zroot/DATA/vartmp
+  zfs create -o mountpoint=/var/tmp -o setuid=off -o devices=off -o exec=off zroot/DATA/vartmp
   zfs create -o mountpoint=/var/cache -o setuid=off -o devices=off -o exec=off zroot/DATA/cache
   zfs mount -a
   chmod 1777 "${TARGET}/var/tmp"
@@ -298,6 +298,7 @@ PY
   cat > "${TARGET}/etc/fstab" <<EOF
 # SOVR Node OS — Sistema raíz montado vía OpenZFS (zroot/ROOT/sovr-*)
 UUID=${EFI_UUID}  /boot/efi  vfat   umask=0077,nofail               0  1
+proc              /proc      proc   defaults,hidepid=2,gid=proc     0  0
 tmpfs             /dev/shm   tmpfs  defaults,nodev,nosuid,noexec    0  0
 tmpfs             /tmp       tmpfs  defaults,nodev,nosuid,mode=1777 0  0
 EOF
@@ -352,6 +353,13 @@ EOF
     chmod 0600 "${NM_DIR}/sovr-static.nmconnection"
   fi
 
+cat > "${TARGET}/etc/modprobe.d/sovr-installed-blacklist.conf" <<'EOF'
+# Deshabilitar squashfs en el sistema instalado (no afecta al Live ISO)
+install squashfs /bin/false
+blacklist squashfs
+EOF
+  chmod 0644 "${TARGET}/etc/modprobe.d/sovr-installed-blacklist.conf"
+
   cat > "${TARGET}/tmp/sovr-postinstall.sh" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -380,6 +388,24 @@ fi
 passwd -l root
 
 ssh-keygen -A || true
+getent group proc >/dev/null 2>&1 || groupadd -r proc
+id polkitd >/dev/null 2>&1 && usermod -aG proc polkitd 2>/dev/null || true
+if command -v usbguard >/dev/null 2>&1; then
+  mkdir -p /etc/usbguard
+  {
+    echo "# SOVR Node OS — Política USBGuard inicializada en instalación"
+    echo "allow with-interface one-of { 03:00:01 03:01:01 03:00:02 03:01:02 03:00:00 }"
+    echo "allow with-interface equals { 09:*:* }"
+    usbguard generate-policy 2>/dev/null || true
+  } | awk '!seen[\$0]++' > /etc/usbguard/rules.conf
+  chown root:root /etc/usbguard/rules.conf
+  chmod 0600 /etc/usbguard/rules.conf
+  if [ -f /etc/usbguard/usbguard-daemon.conf ]; then
+    sed -i 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' /etc/usbguard/usbguard-daemon.conf || true
+    sed -i 's/^PresentControllerPolicy=.*/PresentControllerPolicy=allow/' /etc/usbguard/usbguard-daemon.conf || true
+  fi
+  systemctl enable usbguard.service || true
+fi
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
 command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 || true
 EOF

@@ -127,6 +127,20 @@ PY
   fi
 fi
 
+# Crear grupo proc para hidepid=2 y permisos base USBGuard
+getent group proc >/dev/null 2>&1 || groupadd -r proc
+if id polkitd >/dev/null 2>&1; then
+  usermod -aG proc polkitd 2>/dev/null || true
+fi
+
+if [ -d /etc/usbguard ]; then
+  chmod 0600 /etc/usbguard/rules.conf 2>/dev/null || true
+  if [ -f /etc/usbguard/usbguard-daemon.conf ]; then
+    sed -i 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' /etc/usbguard/usbguard-daemon.conf || true
+    sed -i 's/^PresentControllerPolicy=.*/PresentControllerPolicy=allow/' /etc/usbguard/usbguard-daemon.conf || true
+  fi
+fi
+
 # Habilitar servicios del servidor y enmascarar rc-local
 systemctl mask rc-local.service 2>/dev/null || true
 systemctl enable NetworkManager.service || true
@@ -134,6 +148,7 @@ systemctl enable chrony.service || true
 systemctl enable ssh.service || true
 systemctl enable cockpit.socket || true
 systemctl enable nftables.service || true
+systemctl enable usbguard.service || true
 systemctl enable apparmor.service || true
 systemctl enable fail2ban.service || true
 systemctl enable sovr-battery-guard.timer || true

@@ -149,3 +149,94 @@ body.login-pf .pf-v6-c-alert > svg {
     aspect-ratio: 960 / 171;
   }
 }
+
+/* === SOVR UI Shell Theme (Cockpit 337 / PatternFly 6) === */
+html#shell-page {
+  --sovr-shell-bg: #F4F7FB;
+  --sovr-shell-surface: #FFFFFF;
+  --sovr-shell-masthead: #FFFFFF;
+  --sovr-shell-border: rgba(15, 23, 42, 0.10);
+  --sovr-shell-hover: rgba(0, 102, 204, 0.08);
+  --sovr-shell-active-bg: rgba(0, 102, 204, 0.12);
+  --sovr-shell-active-fg: #0F172A;
+  --sovr-shell-fg: #1E293B;
+  --sovr-shell-muted: #64748B;
+  --sovr-shell-accent: #0066CC;
+}
+
+html#shell-page.pf-v6-theme-dark {
+  --sovr-shell-bg: #0B0E14;
+  --sovr-shell-surface: #0E131B;
+  --sovr-shell-masthead: #0E131B;
+  --sovr-shell-border: rgba(148, 163, 184, 0.14);
+  --sovr-shell-hover: rgba(148, 163, 184, 0.10);
+  --sovr-shell-active-bg: rgba(56, 189, 248, 0.14);
+  --sovr-shell-active-fg: #F8FAFC;
+  --sovr-shell-fg: #CBD5E1;
+  --sovr-shell-muted: #94A3B8;
+  --sovr-shell-accent: #38BDF8;
+  --pf-t--global--background--color--primary--default: #0B0E14;
+  --pf-t--global--background--color--secondary--default: #0E131B;
+  --pf-t--global--border--color--default: rgba(148, 163, 184, 0.14);
+}
+
+html#shell-page .pf-v6-c-page {
+  background-color: var(--sovr-shell-bg) !important;
+}
+
+html#shell-page .pf-v6-c-masthead {
+  background-color: var(--sovr-shell-masthead) !important;
+  border-top: 2px solid var(--sovr-cobalt) !important;
+  border-bottom: 1px solid var(--sovr-shell-border) !important;
+  box-shadow: none !important;
+}
+
+html#shell-page .pf-v6-c-page__sidebar {
+  background-color: var(--sovr-shell-surface) !important;
+  border-right: 1px solid var(--sovr-shell-border) !important;
+  box-shadow: none !important;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav {
+  padding: 0.5rem 0.6rem;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__section-title {
+  color: var(--sovr-shell-muted) !important;
+  font-size: 0.70rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding-inline: 0.75rem;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__link {
+  border-radius: 10px !important;
+  color: var(--sovr-shell-fg) !important;
+  margin-block: 2px;
+  padding: 0.52rem 0.78rem !important;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__link::after,
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__link::before {
+  display: none !important;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__link:hover {
+  background-color: var(--sovr-shell-hover) !important;
+  color: var(--sovr-shell-active-fg) !important;
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-nav__link.pf-m-current {
+  background-color: var(--sovr-shell-active-bg) !important;
+  color: var(--sovr-shell-active-fg) !important;
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--sovr-shell-accent);
+}
+
+html#shell-page .pf-v6-c-page__sidebar .pf-v6-c-text-input-group {
+  background-color: var(--sovr-shell-bg) !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--sovr-shell-border) !important;
+}

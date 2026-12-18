@@ -1,4 +1,5 @@
 # Endurecimiento de sesión interactiva en SOVR Node OS
+ulimit -c 0
 case "$-" in
   *i*)
     umask 027

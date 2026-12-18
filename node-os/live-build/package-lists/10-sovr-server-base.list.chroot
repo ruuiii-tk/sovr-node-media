@@ -14,6 +14,7 @@ smartmontools
 nvme-cli
 lm-sensors
 nftables
+usbguard
 apparmor
 apparmor-utils
 apparmor-profiles

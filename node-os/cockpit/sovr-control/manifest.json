@@ -1,0 +1,15 @@
+{
+  "version": 0,
+  "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+  "menu": {
+    "index": {
+      "label": "SOVR Control",
+      "order": -100,
+      "keywords": [
+        {
+          "matches": ["sovr", "control", "resumen", "zfs", "ab", "backup", "seguridad", "lynis", "usbguard", "certificado", "ca", "modulos"]
+        }
+      ]
+    }
+  }
+}

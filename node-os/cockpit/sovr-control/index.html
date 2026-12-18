@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOVR Control · SOVR Node OS</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="../base1/cockpit.js"></script>
+</head>
+<body>
+  <div id="sovr-app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-cluster">
+          <div class="brand-mark" aria-hidden="true">Sn</div>
+          <div>
+            <div class="brand-title">SOVR Control <span class="ver-pill" id="hdr-version">v1.1</span></div>
+            <div class="brand-sub" id="hdr-sub">Cargando nodo…</div>
+          </div>
+        </div>
+
+        <nav class="tab-bar" role="tablist" aria-label="Secciones de SOVR Control">
+          <button type="button" class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">Resumen</button>
+          <button type="button" class="tab-btn" data-tab="zfs" role="tab" aria-selected="false">ZFS y A/B</button>
+          <button type="button" class="tab-btn" data-tab="security" role="tab" aria-selected="false">Seguridad</button>
+          <button type="button" class="tab-btn" data-tab="network" role="tab" aria-selected="false">Red y CA</button>
+          <button type="button" class="tab-btn" data-tab="system" role="tab" aria-selected="false">Sistema</button>
+        </nav>
+
+        <div class="topbar-right">
+          <span class="status-pill" id="hdr-admin-pill">Comprobando…</span>
+          <span class="status-pill accent" id="hdr-be-pill">BE —</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <!-- ==================== RESUMEN ==================== -->
+      <section id="view-overview" class="view active" aria-labelledby="tab-overview">
+        <div class="hero-card">
+          <div class="hero-info">
+            <div class="eyebrow">SOVR NODE OS · CONSOLA UNIFICADA</div>
+            <h1 id="ov-hostname">sovr-node</h1>
+            <p class="muted" id="ov-meta">Kernel — · Uptime — · NTP —</p>
+            <div class="badge-row" id="ov-badges"></div>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="btn-ov-update">Actualizar seguro</button>
+            <button type="button" class="btn btn-ghost" id="btn-ov-refresh">Actualizar vista</button>
+            <button type="button" class="btn btn-warn" id="btn-ov-reboot">Reiniciar</button>
+            <button type="button" class="btn btn-danger" id="btn-ov-poweroff">Apagar</button>
+          </div>
+        </div>
+
+        <div class="grid grid-4 telemetry-grid">
+          <article class="card metric-card">
+            <div class="metric-head">
+              <span class="metric-label">CPU Total</span>
+              <span class="metric-val" id="m-cpu-val">0%</span>
+            </div>
+            <div class="metric-sub" id="m-cpu-sub">Load: —</div>
+            <svg class="spark" id="spark-cpu" viewBox="0 0 240 52" preserveAspectRatio="none"></svg>
+          </article>
+
+          <article class="card metric-card">
+            <div class="metric-head">
+              <span class="metric-label">Memoria + ZFS ARC</span>
+              <span class="metric-val" id="m-ram-val">0%</span>
+            </div>
+            <div class="metric-sub" id="m-ram-sub">— MiB / — MiB · ARC — MiB</div>
+            <div class="bar-track"><div class="bar-fill" id="bar-ram" style="width:0%"></div></div>
+            <svg class="spark" id="spark-ram" viewBox="0 0 240 36" preserveAspectRatio="none"></svg>
+          </article>
+
+          <article class="card metric-card">
+            <div class="metric-head">
+              <span class="metric-label">Red en vivo</span>
+              <span class="metric-val" id="m-net-val">0 KB/s</span>
+            </div>
+            <div class="metric-sub" id="m-net-sub">↓ 0 KB/s · ↑ 0 KB/s</div>
+            <svg class="spark" id="spark-net" viewBox="0 0 240 52" preserveAspectRatio="none"></svg>
+          </article>
+
+          <article class="card metric-card">
+            <div class="metric-head">
+              <span class="metric-label">Pool OpenZFS (zroot)</span>
+              <span class="metric-val" id="m-zfs-val">—</span>
+            </div>
+            <div class="metric-sub" id="m-zfs-sub">Capacidad y estado —</div>
+            <div class="bar-track"><div class="bar-fill emerald" id="bar-zfs" style="width:0%"></div></div>
+            <div class="metric-foot" id="m-zfs-foot">Salud: —</div>
+          </article>
+        </div>
+
+        <div class="grid grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Dock de Apps y Herramientas</h2>
+                <p class="muted">Accesos instantáneos al ecosistema del nodo</p>
+              </div>
+            </div>
+            <div class="dock-grid">
+              <button type="button" class="dock-tile" data-jump="/files">
+                <div class="dock-icon">📁</div>
+                <div class="dock-title">Archivos</div>
+                <div class="dock-desc">Explorar /var/log, configs y datasets</div>
+              </button>
+              <button type="button" class="dock-tile" data-jump="/podman">
+                <div class="dock-icon">📦</div>
+                <div class="dock-title">Podman</div>
+                <div class="dock-desc">Contenedores rootless e imágenes</div>
+              </button>
+              <button type="button" class="dock-tile" data-jump="/system/terminal">
+                <div class="dock-icon">⌨️</div>
+                <div class="dock-title">Terminal</div>
+                <div class="dock-desc">Consola shell directa en navegador</div>
+              </button>
+              <button type="button" class="dock-tile" data-tab-link="security">
+                <div class="dock-icon">🛡️</div>
+                <div class="dock-title">SOVR Shield</div>
+                <div class="dock-desc">Lynis, Fail2Ban, nftables y USBGuard</div>
+              </button>
+              <div class="dock-tile upcoming" id="tile-tfg-media">
+                <div class="dock-icon">🎬</div>
+                <div class="dock-title">SOVR Node Media</div>
+                <div class="dock-desc" id="tfg-media-status">Listo para Fase 3 (Podman Quadlets)</div>
+              </div>
+              <button type="button" class="dock-tile" data-tab-link="network">
+                <div class="dock-icon">🔐</div>
+                <div class="dock-title">Certificado CA</div>
+                <div class="dock-desc">Descarga TLS local para Safari/macOS</div>
+              </button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Servicios Críticos y Postura</h2>
+                <p class="muted">Estado en tiempo real de los demonios base</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-ghost" data-jump="/system/services">Ver todos</button>
+            </div>
+            <div class="svc-grid" id="ov-services"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== ZFS Y A/B ==================== -->
+      <section id="view-zfs" class="view">
+        <div class="section-head">
+          <div>
+            <h1>OpenZFS A/B y Backups</h1>
+            <p class="muted">Entornos de arranque atómicos en ZFSBootMenu y datasets aislados</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btn-be-clone">Clonar BE activo</button>
+            <button type="button" class="btn btn-warn" id="btn-be-rollback">Rollback A ↔ B</button>
+            <button type="button" class="btn btn-ghost" id="btn-zfs-refresh">Refrescar</button>
+          </div>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Entornos de Arranque (zroot/ROOT/*)</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Entorno</th><th>Usado</th><th>Creado</th><th>Estado</th><th>Acciones</th></tr>
+              </thead>
+              <tbody id="zfs-be-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <div class="grid grid-2">
+          <article class="card">
+            <div class="card-head">
+              <h2>Datasets de Datos (zroot/DATA/*)</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Dataset</th><th>Punto montaje</th><th>Usado</th><th>Ratio</th><th>Cifrado</th></tr>
+                </thead>
+                <tbody id="zfs-ds-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Snapshots de Backup</h2>
+                <p class="muted">Puntos de restauración sobre zroot/DATA</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-backup-create">+ Crear snapshot</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Snapshot</th><th>Usado</th><th>Creado</th></tr>
+                </thead>
+                <tbody id="zfs-snap-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== SEGURIDAD ==================== -->
+      <section id="view-security" class="view">
+        <div class="section-head">
+          <div>
+            <h1>SOVR Shield · Seguridad</h1>
+            <p class="muted">Auditoría Lynis, firewall nftables, Fail2Ban, AIDE y USBGuard</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btn-lynis-run">Ejecutar auditoría Lynis</button>
+            <button type="button" class="btn btn-ghost" data-jump="/files">Abrir /var/log en Archivos</button>
+            <button type="button" class="btn btn-ghost" id="btn-sec-refresh">Refrescar</button>
+          </div>
+        </div>
+
+        <div class="grid grid-2">
+          <article class="card score-card">
+            <div class="score-ring-wrap">
+              <svg class="score-ring" viewBox="0 0 120 120">
+                <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+                <circle class="ring-fg" id="lynis-ring" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"></circle>
+              </svg>
+              <div class="score-center">
+                <div class="score-num" id="lynis-score">—</div>
+                <div class="score-lbl">LYNIS</div>
+              </div>
+            </div>
+            <div class="score-details">
+              <h2>Índice de Endurecimiento</h2>
+              <p class="muted" id="lynis-meta">Leyendo /var/log/lynis-report.dat…</p>
+              <div class="pill-list" id="sec-stack-pills"></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Cortafuegos, SSH y Fail2Ban</h2>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-ssh-toggle">Cambiar SSH key-only</button>
+            </div>
+            <div id="sec-net-posture" class="kv-list"></div>
+            <div id="sec-f2b-bans" class="bans-wrap"></div>
+          </article>
+        </div>
+
+        <div class="grid grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Dispositivos USB (USBGuard)</h2>
+                <p class="muted">Autoriza o bloquea hardware USB conectado</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-usb-reinit">Regenerar base</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>ID</th><th>Estado</th><th>Dispositivo</th><th>Acción</th></tr>
+                </thead>
+                <tbody id="usb-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Avisos y Sugerencias Lynis</h2>
+                <p class="muted">Último informe almacenado en disco</p>
+              </div>
+            </div>
+            <div class="findings-list" id="lynis-findings"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== RED Y CA ==================== -->
+      <section id="view-network" class="view">
+        <div class="section-head">
+          <div>
+            <h1>Red y Certificado CA Local</h1>
+            <p class="muted">Conectividad IPv4/IPv6, mDNS (.local) y confianza HTTPS para clientes</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost" data-jump="/network">Redes clásicas</button>
+            <button type="button" class="btn btn-ghost" id="btn-net-refresh">Refrescar</button>
+          </div>
+        </div>
+
+        <div class="grid grid-2">
+          <article class="card">
+            <div class="card-head">
+              <h2>Interfaces y Enrutamiento</h2>
+            </div>
+            <div id="net-ifaces" class="kv-list"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Autoridad Certificadora Local (SOVR CA)</h2>
+                <p class="muted">Elimina el aviso "No seguro" de Cockpit en tu equipo</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btn-ca-download">Descargar .crt</button>
+                <button type="button" class="btn btn-ghost" id="btn-ca-regen">Regenerar SAN</button>
+              </div>
+            </div>
+            <div class="ca-status" id="ca-status">Comprobando /etc/sovr/pki/sovr-local-ca.crt…</div>
+            <div class="os-tabs">
+              <button type="button" class="os-tab active" data-os="macos">macOS</button>
+              <button type="button" class="os-tab" data-os="linux">Linux</button>
+              <button type="button" class="os-tab" data-os="windows">Windows</button>
+              <button type="button" class="os-tab" data-os="ios">iOS / iPadOS</button>
+            </div>
+            <pre class="code-box" id="ca-guide"></pre>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== SISTEMA ==================== -->
+      <section id="view-system" class="view">
+        <div class="section-head">
+          <div>
+            <h1>Sistema, Módulos y Modo Cockpit</h1>
+            <p class="muted">Módulos bajo demanda, actualizaciones seguras y consola clásica</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btn-sys-update">sovr update</button>
+            <button type="button" class="btn btn-ghost" id="btn-sys-refresh">Refrescar</button>
+          </div>
+        </div>
+
+        <div class="grid grid-2">
+          <article class="card">
+            <div class="card-head">
+              <h2>Módulos Bajo Demanda (sovr modules)</h2>
+            </div>
+            <div id="sys-modules" class="mod-list"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Apariencia del Menú Cockpit y Consola Clásica</h2>
+            </div>
+            <div class="mode-box">
+              <p class="muted" id="cockpit-mode-desc">Modo actual: —</p>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btn-mode-sovr">Menú limpio SOVR</button>
+                <button type="button" class="btn btn-ghost" id="btn-mode-classic">Menú clásico completo</button>
+              </div>
+            </div>
+            <h3 class="subhead">Saltos directos a paneles clásicos</h3>
+            <div class="chip-grid">
+              <button type="button" class="chip-btn" data-jump="/system/logs">Registros journald</button>
+              <button type="button" class="chip-btn" data-jump="/system/services">Servicios systemd</button>
+              <button type="button" class="chip-btn" data-jump="/storage">Almacenamiento</button>
+              <button type="button" class="chip-btn" data-jump="/network">Redes</button>
+              <button type="button" class="chip-btn" data-jump="/users">Cuentas</button>
+              <button type="button" class="chip-btn" data-jump="/files">Archivos</button>
+            </div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Información del Hardware y Entorno</h2>
+          </div>
+          <div id="sys-info" class="kv-list"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal reutilizable para prompts o salida de comandos en vivo -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title">Acción SOVR</h2>
+        <button type="button" class="btn btn-sm btn-ghost" id="modal-close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

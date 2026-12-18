@@ -620,6 +620,7 @@ cmd_security() {
   printf '  AIDE DB             : %s\n' "$([ -f /var/lib/aide/aide.db ] && ls -lh /var/lib/aide/aide.db | awk '{print "OK (" $5 ")"}' || echo 'no inicializada')"
   printf '  rkhunter            : %s\n' "$(command -v rkhunter >/dev/null 2>&1 && echo 'instalado' || echo 'no instalado')"
   printf '  pam_faillock        : %s\n' "$([ -f /etc/security/faillock.conf ] && echo 'configurado' || echo 'no configurado')"
+  printf '  USBGuard            : %s\n' "$(systemctl is-active usbguard 2>/dev/null || echo no-instalado)"
   printf '  SSH key-only        : %s\n' "$([ -f /etc/ssh/sshd_config.d/95-sovr-keyonly.conf ] && echo 'ACTIVADO' || echo 'desactivado (allow contraseña + clave)')"
 
   if command -v systemd-analyze >/dev/null 2>&1; then
@@ -741,6 +742,106 @@ EOF
   esac
 }
 
+cmd_usb() {
+  local sub="${1:-status}"
+  shift || true
+  command -v usbguard >/dev/null 2>&1 || err "USBGuard no está instalado."
+
+  case "$sub" in
+    status)
+      printf '=== USBGuard SOVR Node OS ===\n'
+      printf '  Servicio : %s\n' "$(systemctl is-active usbguard 2>/dev/null || echo unknown)"
+      printf '  Política : %s (%s reglas)\n' "/etc/usbguard/rules.conf" "$(wc -l < /etc/usbguard/rules.conf 2>/dev/null | tr -d ' ' || echo 0)"
+      usbguard list-devices 2>/dev/null || true
+      ;;
+    list)
+      usbguard list-devices
+      ;;
+    allow)
+      require_root usb allow "$@"
+      local dev_id="${1:-}" opt="${2:-}"
+      [ -n "$dev_id" ] || err "Uso: sudo sovr usb allow <id> [--permanent]"
+      if [ "$opt" = "--permanent" ] || [ "$opt" = "-p" ]; then
+        usbguard allow-device -p "$dev_id"
+      else
+        usbguard allow-device "$dev_id"
+      fi
+      log "Dispositivo USB ${dev_id} autorizado."
+      ;;
+    block)
+      require_root usb block "$@"
+      local dev_id="${1:-}" opt="${2:-}"
+      [ -n "$dev_id" ] || err "Uso: sudo sovr usb block <id> [--permanent]"
+      if [ "$opt" = "--permanent" ] || [ "$opt" = "-p" ]; then
+        usbguard block-device -p "$dev_id"
+      else
+        usbguard block-device "$dev_id"
+      fi
+      log "Dispositivo USB ${dev_id} bloqueado."
+      ;;
+    init-policy)
+      require_root usb init-policy
+      mkdir -p /etc/usbguard
+      {
+        echo "# SOVR Node OS — Política base USBGuard (HID + Hubs permitidos)"
+        echo "allow with-interface one-of { 03:00:01 03:01:01 03:00:02 03:01:02 03:00:00 }"
+        echo "allow with-interface equals { 09:*:* }"
+        usbguard generate-policy 2>/dev/null || true
+      } | awk '!seen[$0]++' > /etc/usbguard/rules.conf
+      chown root:root /etc/usbguard/rules.conf
+      chmod 0600 /etc/usbguard/rules.conf
+      systemctl restart usbguard.service 2>/dev/null || true
+      log "Política USBGuard regenerada en /etc/usbguard/rules.conf."
+      ;;
+    *)
+      err "Uso: sovr usb <status|list|allow <id> [--permanent]|block <id> [--permanent]|init-policy>"
+      ;;
+  esac
+}
+
+cmd_cockpit_mode() {
+  local mode="${1:-status}"
+  local src_dir="/usr/share/sovr-node/cockpit-overrides"
+  local files=(systemd.override.json storaged.override.json networkmanager.override.json users.override.json)
+  case "$mode" in
+    status)
+      if [ -f /etc/cockpit/systemd.override.json ]; then
+        printf 'sovr\n'
+      else
+        printf 'classic\n'
+      fi
+      ;;
+    sovr)
+      require_root cockpit-mode sovr
+      mkdir -p /etc/cockpit
+      if [ -d "$src_dir" ]; then
+        for f in "${files[@]}"; do
+          [ -f "${src_dir}/${f}" ] && install -m 0644 "${src_dir}/${f}" "/etc/cockpit/${f}"
+        done
+      else
+        printf '{"menu": {"index": null, "logs": null, "services": null}}\n' > /etc/cockpit/systemd.override.json
+        printf '{"menu": {"index": null}}\n' > /etc/cockpit/storaged.override.json
+        printf '{"menu": {"index": null}}\n' > /etc/cockpit/networkmanager.override.json
+        printf '{"menu": {"index": null}}\n' > /etc/cockpit/users.override.json
+        chmod 0644 /etc/cockpit/*.override.json
+      fi
+      systemctl try-restart cockpit.service 2>/dev/null || true
+      log "Menú de Cockpit configurado en modo 'sovr' (SOVR Control + Archivos + Podman + Terminal)."
+      ;;
+    classic)
+      require_root cockpit-mode classic
+      for f in "${files[@]}"; do
+        rm -f "/etc/cockpit/${f}"
+      done
+      systemctl try-restart cockpit.service 2>/dev/null || true
+      log "Menú de Cockpit restaurado a modo 'classic' (todas las pestañas visibles)."
+      ;;
+    *)
+      err "Uso: sovr cockpit-mode <status|sovr|classic>"
+      ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 SOVR Node OS CLI v${SOVR_VERSION}
@@ -758,8 +859,12 @@ Uso: sovr <subcomando> [argumentos]
                             Módulos bajo demanda: cockpit, files, ui, tfg-media, vbox-guest
   ui [url]                  Arranca interfaz web kiosco (cage + WebKitGTK 6.0)
   security [--audit]        Resumen de hardening y auditoría Lynis opcional
+  usb <status|list|allow|block|init-policy>
+                            Gestión de dispositivos USBGuard
   ssh <status|key-only on|off>
                             Estado y modo solo-clave de OpenSSH
+  cockpit-mode <status|sovr|classic>
+                            Alterna menú limpio SOVR o menú clásico completo de Cockpit
   doctor                    Comprobación rápida de salud, servicios y red
   --version | --help        Muestra versión o esta ayuda
 EOF
@@ -775,7 +880,9 @@ case "${1:-help}" in
   modules)      shift; cmd_modules "$@" ;;
   ui)           shift; cmd_ui "$@" ;;
   security)     shift; cmd_security "$@" ;;
+  usb)          shift; cmd_usb "$@" ;;
   ssh)          shift; cmd_ssh "$@" ;;
+  cockpit-mode) shift; cmd_cockpit_mode "$@" ;;
   doctor)       shift; cmd_doctor "$@" ;;
   -v|--version) printf 'sovr %s\n' "$SOVR_VERSION" ;;
   -h|--help|help) usage ;;
