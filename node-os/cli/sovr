@@ -634,7 +634,17 @@ cmd_security() {
   if [ "$run_audit" -eq 1 ]; then
     command -v lynis >/dev/null 2>&1 || err "Lynis no instalado."
     printf '\n--- Ejecutando auditoría Lynis (SOVR-Security) ---\n'
-    lynis audit system --quick --auditor SOVR-Security
+    if [ -t 1 ]; then
+      lynis audit system --quick --auditor SOVR-Security
+    else
+      lynis audit system --quick --no-colors --auditor SOVR-Security
+    fi
+    for lf in /var/log/lynis-report.dat /var/log/lynis.log; do
+      if [ -f "$lf" ]; then
+        chgrp adm "$lf" 2>/dev/null || true
+        chmod 0640 "$lf" 2>/dev/null || true
+      fi
+    done
   fi
   printf '\n'
 }

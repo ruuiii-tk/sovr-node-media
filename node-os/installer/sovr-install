@@ -402,7 +402,7 @@ if command -v usbguard >/dev/null 2>&1; then
   chmod 0600 /etc/usbguard/rules.conf
   if [ -f /etc/usbguard/usbguard-daemon.conf ]; then
     sed -i 's/^ImplicitPolicyTarget=.*/ImplicitPolicyTarget=block/' /etc/usbguard/usbguard-daemon.conf || true
-    sed -i 's/^PresentControllerPolicy=.*/PresentControllerPolicy=allow/' /etc/usbguard/usbguard-daemon.conf || true
+    sed -i 's/^PresentControllerPolicy=.*/PresentControllerPolicy=apply-policy/' /etc/usbguard/usbguard-daemon.conf || true
   fi
   systemctl enable usbguard.service || true
 fi

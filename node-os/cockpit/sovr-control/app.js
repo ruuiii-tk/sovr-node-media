@@ -27,6 +27,7 @@
     bootfs: "",
     rootSrc: "",
     hostname: "sovr-node",
+    lynisWatcher: null,
   };
 
   function $(id) {
@@ -40,6 +41,15 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function stripAnsi(text) {
+    return String(text == null ? "" : text)
+      .replace(/\x1b\[(\d+)C/g, (_, n) => " ".repeat(Math.min(Math.max(1, Number(n) || 1), 8)))
+      .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
+      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+      .replace(/\x1b[@-Z\\-_]/g, "")
+      .replace(/\r/g, "");
   }
 
   function toast(msg, kind) {
@@ -160,7 +170,7 @@
 
     const proc = cockpit.spawn(args, { superuser: "require", err: "out" });
     proc.stream((data) => {
-      pre.textContent += data;
+      pre.textContent += stripAnsi(data);
       pre.scrollTop = pre.scrollHeight;
     });
     proc.done(() => {
@@ -445,54 +455,61 @@
   }
 
   /* ==================== SEGURIDAD (SOVR SHIELD) ==================== */
-  function loadSecurity() {
-    cockpit
-      .file("/var/log/lynis-report.dat", { superuser: "try" })
-      .read()
-      .done((content) => {
-        if (!content) {
-          $("lynis-score").textContent = "—";
-          $("lynis-meta").textContent = "Sin informe aún. Pulsa «Ejecutar auditoría Lynis».";
-          $("lynis-findings").innerHTML = '<div class="muted">Aún no se ha ejecutado una auditoría.</div>';
-          return;
-        }
-        let idx = 0;
-        let tests = "—";
-        let endTime = "—";
-        const warns = [];
-        const suggs = [];
-        content.split("\n").forEach((l) => {
-          if (l.startsWith("hardening_index=")) idx = Number(l.split("=")[1]) || 0;
-          else if (l.startsWith("tests_executed=")) tests = l.split("=")[1].trim();
-          else if (l.startsWith("report_datetime_end=")) endTime = l.split("=")[1].trim();
-          else if (l.startsWith("warning[]=")) warns.push(l.slice(10));
-          else if (l.startsWith("suggestion[]=")) suggs.push(l.slice(13));
-        });
-        $("lynis-score").textContent = idx || "—";
-        const ring = $("lynis-ring");
-        const circ = 314.16;
-        ring.style.strokeDashoffset = (circ * (1 - Math.min(100, idx) / 100)).toFixed(2);
-        ring.style.stroke = idx >= 90 ? "var(--emerald)" : idx >= 75 ? "var(--cyan)" : "var(--amber)";
-        $("lynis-meta").textContent = `Pruebas: ${tests} · Último escaneo: ${endTime} · ${warns.length} avisos · ${suggs.length} sugerencias`;
+  function renderLynisReport(content) {
+    if (!content) {
+      $("lynis-score").textContent = "—";
+      $("lynis-meta").textContent = "Sin informe aún o sin permisos. Pulsa «Ejecutar auditoría Lynis» o activa Acceso administrativo.";
+      $("lynis-findings").innerHTML = '<div class="muted">Aún no hay informe Lynis legible.</div>';
+      return;
+    }
+    let idx = 0;
+    let tests = "—";
+    let endTime = "—";
+    const warns = [];
+    const suggs = [];
+    content.split("\n").forEach((l) => {
+      if (l.startsWith("hardening_index=")) idx = Number(l.split("=")[1]) || 0;
+      else if (l.startsWith("lynis_tests_done=")) tests = l.split("=")[1].trim();
+      else if (l.startsWith("report_datetime_end=")) endTime = l.split("=")[1].trim();
+      else if (l.startsWith("warning[]=")) warns.push(l.slice(10));
+      else if (l.startsWith("suggestion[]=")) suggs.push(l.slice(13));
+    });
+    $("lynis-score").textContent = idx || "—";
+    const ring = $("lynis-ring");
+    const circ = 314.16;
+    ring.style.strokeDashoffset = (circ * (1 - Math.min(100, idx) / 100)).toFixed(2);
+    ring.style.stroke = idx >= 90 ? "var(--emerald)" : idx >= 75 ? "var(--cyan)" : "var(--amber)";
+    $("lynis-meta").textContent = `Pruebas: ${tests} · Último escaneo: ${endTime} · ${warns.length} avisos · ${suggs.length} sugerencias`;
 
-        const fHtml = []
-          .concat(
-            warns.map((w) => {
-              const p = w.split("|");
-              return `<div class="finding warn"><strong>[${esc(p[0])}]</strong> ${esc(p[1] || w)}</div>`;
-            }),
-            suggs.slice(0, 20).map((s) => {
-              const p = s.split("|");
-              return `<div class="finding"><strong>[${esc(p[0])}]</strong> ${esc(p[1] || s)}</div>`;
-            })
-          )
-          .join("");
-        $("lynis-findings").innerHTML = fHtml || '<div class="badge ok">Sin avisos pendientes</div>';
-      })
-      .fail(() => {
-        $("lynis-score").textContent = "—";
-        $("lynis-meta").textContent = "Activa Acceso administrativo para leer /var/log/lynis-report.dat";
-      });
+    const fHtml = []
+      .concat(
+        warns.map((w) => {
+          const p = w.split("|");
+          return `<div class="finding warn"><strong>[${esc(p[0])}]</strong> ${esc(p[1] || w)}</div>`;
+        }),
+        suggs.slice(0, 20).map((s) => {
+          const p = s.split("|");
+          return `<div class="finding"><strong>[${esc(p[0])}]</strong> ${esc(p[1] || s)}</div>`;
+        })
+      )
+      .join("");
+    $("lynis-findings").innerHTML = fHtml || '<div class="badge ok">Sin avisos pendientes</div>';
+  }
+
+  function startLynisWatcher() {
+    if (state.lynisWatcher) {
+      state.lynisWatcher.close();
+      state.lynisWatcher = null;
+    }
+    const handle = cockpit.file("/var/log/lynis-report.dat", { superuser: "try" });
+    handle.watch((content) => {
+      renderLynisReport(content);
+    });
+    state.lynisWatcher = handle;
+  }
+
+  function loadSecurity() {
+    startLynisWatcher();
 
     const secCmd = [
       "echo '===SOVR:STACK==='",
@@ -938,10 +955,17 @@
 
     const perm = cockpit.permission({ admin: true });
     const updatePerm = () => {
+      const prev = state.adminAllowed;
       state.adminAllowed = !!perm.allowed;
       const pill = $("hdr-admin-pill");
       pill.textContent = state.adminAllowed ? "Admin activo" : "Acceso limitado";
       pill.className = "status-pill " + (state.adminAllowed ? "ok" : "warn");
+      if (state.adminAllowed && !prev) {
+        if (state.activeTab === "security") loadSecurity();
+        else if (state.activeTab === "zfs") loadZfs();
+        else if (state.activeTab === "network") loadNetwork();
+        else if (state.activeTab === "system") loadSystem();
+      }
     };
     perm.addEventListener("changed", updatePerm);
     updatePerm();

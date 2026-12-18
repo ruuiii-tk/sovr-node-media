@@ -162,6 +162,10 @@ html#shell-page {
   --sovr-shell-fg: #1E293B;
   --sovr-shell-muted: #64748B;
   --sovr-shell-accent: #0066CC;
+  --pf-v6-c-nav__link--m-current--BackgroundColor: var(--sovr-shell-active-bg);
+  --pf-v6-c-nav__link--m-current--Color: var(--sovr-shell-active-fg);
+  --pf-v6-c-nav__link--hover--BackgroundColor: var(--sovr-shell-hover);
+  --pf-v6-c-nav__link--BorderRadius: 10px;
 }
 
 html#shell-page.pf-v6-theme-dark {
@@ -178,6 +182,10 @@ html#shell-page.pf-v6-theme-dark {
   --pf-t--global--background--color--primary--default: #0B0E14;
   --pf-t--global--background--color--secondary--default: #0E131B;
   --pf-t--global--border--color--default: rgba(148, 163, 184, 0.14);
+  --pf-v6-c-nav__link--m-current--BackgroundColor: var(--sovr-shell-active-bg);
+  --pf-v6-c-nav__link--m-current--Color: var(--sovr-shell-active-fg);
+  --pf-v6-c-nav__link--hover--BackgroundColor: var(--sovr-shell-hover);
+  --pf-v6-c-nav__link--BorderRadius: 10px;
 }
 
 html#shell-page .pf-v6-c-page {
