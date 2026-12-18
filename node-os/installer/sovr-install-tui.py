@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SOVR Node OS 1.0 — Instalador TUI moderno (curses, propósitos, YAML y log en vivo)."""
+"""SOVR Node OS 1.1 — Instalador TUI moderno (curses, propósitos, YAML y log en vivo)."""
 
 from __future__ import annotations
 
@@ -306,7 +306,7 @@ def draw_chrome(stdscr: curses.window, active_step: int, hw_badge: str, footer: 
     stdscr.erase()
     h, w = stdscr.getmaxyx()
 
-    title_l = "  SOVR NODE OS 1.0  ·  Instalador Bare Metal OpenZFS"
+    title_l = "  SOVR NODE OS 1.1  ·  Instalador Bare Metal OpenZFS"
     badge = f"[UEFI · {hw_badge[:28]}]  "
     hdr = title_l.ljust(max(1, w - len(badge))) + badge
     safe_add(stdscr, 0, 0, hdr[:w], curses.color_pair(Colors.HEADER) | curses.A_BOLD)
@@ -483,7 +483,7 @@ class InstallerApp:
             top, left, _, width = draw_chrome(self.stdscr, 0, self.hw_badge, "[←/→/Tab] Elegir botón   [Enter] Confirmar   [Q] Salir")
             y = self.draw_section_title(
                 top, left, width,
-                "Bienvenido a SOVR Node OS 1.0",
+                "Bienvenido a SOVR Node OS 1.1",
                 "Servidor soberano bare metal · Debian 13 (trixie) + OpenZFS A/B",
             )
             bullets = [
@@ -1261,7 +1261,7 @@ class InstallerApp:
                 display_pct = target_pct
 
             top, left, _, width = draw_chrome(self.stdscr, 8, self.hw_badge, "Instalación en curso — no apagues ni desconectes el equipo")
-            y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.0", status_txt)
+            y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.1", status_txt)
 
             bar_w = max(24, width - 10)
             filled = int(bar_w * max(0, min(100, display_pct)) / 100)

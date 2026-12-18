@@ -130,6 +130,7 @@ fi
 # Habilitar servicios del servidor y enmascarar rc-local
 systemctl mask rc-local.service 2>/dev/null || true
 systemctl enable NetworkManager.service || true
+systemctl enable chrony.service || true
 systemctl enable ssh.service || true
 systemctl enable cockpit.socket || true
 systemctl enable nftables.service || true

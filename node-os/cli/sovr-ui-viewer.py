@@ -77,7 +77,14 @@ def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
         display = Gdk.Display.get_default()
         if display is not None:
             css_provider = Gtk.CssProvider()
-            css_provider.load_from_data(b"window, window.background { background-color: #101216; }")
+            css_provider.load_from_data(b"""
+window, window.background { background-color: #101216; }
+.sovr-topbar { background-color: #101216; border-bottom: 1px solid #2A313D; padding: 2px 8px; min-height: 26px; }
+.sovr-topbar-label { color: #94A3B8; font-size: 11px; }
+.sovr-topbar-btn { background: transparent; color: #CBD5E1; border: 1px solid #2A313D; border-radius: 4px; padding: 1px 8px; min-height: 20px; font-size: 11px; }
+.sovr-topbar-btn:hover { background-color: #1E293B; color: #FFFFFF; }
+.sovr-topbar-exit:hover { background-color: #DC2626; color: #FFFFFF; border-color: #DC2626; }
+""")
             Gtk.StyleContext.add_provider_for_display(
                 display, css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
@@ -126,7 +133,44 @@ def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
         win = Gtk.ApplicationWindow(application=gtk_app, title="SOVR Node OS")
         if os.environ.get("SOVR_IN_CAGE") == "1":
             win.set_decorated(False)
-        win.set_child(webview)
+
+        topbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        topbar.add_css_class("sovr-topbar")
+
+        lbl = Gtk.Label(label="SOVR Node OS 1.1 · TTY1")
+        lbl.add_css_class("sovr-topbar-label")
+        lbl.set_hexpand(True)
+        lbl.set_halign(Gtk.Align.START)
+        topbar.append(lbl)
+
+        btn_reload = Gtk.Button(label="⟳ Recargar")
+        btn_reload.add_css_class("sovr-topbar-btn")
+        btn_reload.connect("clicked", lambda *_a: webview.reload())
+        topbar.append(btn_reload)
+
+        btn_zout = Gtk.Button(label="−")
+        btn_zout.add_css_class("sovr-topbar-btn")
+        btn_zout.connect("clicked", lambda *_a: webview.set_zoom_level(max(0.6, webview.get_zoom_level() - 0.1)))
+        topbar.append(btn_zout)
+
+        btn_zin = Gtk.Button(label="+")
+        btn_zin.add_css_class("sovr-topbar-btn")
+        btn_zin.connect("clicked", lambda *_a: webview.set_zoom_level(min(2.0, webview.get_zoom_level() + 0.1)))
+        topbar.append(btn_zin)
+
+        btn_exit = Gtk.Button(label="✕ Salir a TTY1")
+        btn_exit.add_css_class("sovr-topbar-btn")
+        btn_exit.add_css_class("sovr-topbar-exit")
+        btn_exit.connect("clicked", lambda *_a: gtk_app.quit())
+        topbar.append(btn_exit)
+
+        webview.set_vexpand(True)
+        webview.set_hexpand(True)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root_box.append(topbar)
+        root_box.append(webview)
+        win.set_child(root_box)
 
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -136,6 +180,9 @@ def launch_viewer(target_url: str, vm_mode: bool = False) -> int:
             alt = bool(state & Gdk.ModifierType.ALT_MASK)
             if (ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q)) or (alt and keyval == Gdk.KEY_F4):
                 gtk_app.quit()
+                return True
+            if keyval == Gdk.KEY_F11:
+                topbar.set_visible(not topbar.get_visible())
                 return True
             if keyval == Gdk.KEY_F5 or (ctrl and keyval in (Gdk.KEY_r, Gdk.KEY_R)):
                 webview.reload()

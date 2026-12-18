@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOVR_VERSION="1.0.0"
+SOVR_VERSION="1.1.0"
 MODULES_STATE_DIR="/var/lib/sovr/modules"
 
 log()  { printf '[sovr] %s\n' "$*"; }
@@ -15,7 +15,7 @@ require_root() {
 }
 
 cmd_status() {
-  local pretty kernel up mem_used mem_total ips zfs_state bat_info="Sin batería (AC)"
+  local pretty kernel up mem_used mem_total ips zfs_state zfs_enc="" ntp_state="sin sincronizar" bat_info="Sin batería (AC)"
   pretty=$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null || echo "SOVR Node OS")
   kernel=$(uname -r)
   up=$(uptime -p 2>/dev/null || uptime)
@@ -24,10 +24,24 @@ cmd_status() {
 
   if command -v zpool >/dev/null 2>&1 && zpool list -H zroot >/dev/null 2>&1; then
     zfs_state=$(zpool list -H -o name,size,alloc,free,health zroot | awk '{printf "%s: %s usado / %s libre (%s)", $1, $3, $4, $5}')
+    zfs_enc=$(zfs get -H -o value encryption zroot 2>/dev/null || true)
+    if [ -n "$zfs_enc" ] && [ "$zfs_enc" != "off" ] && [ "$zfs_enc" != "-" ]; then
+      zfs_state="${zfs_state} [${zfs_enc}]"
+    else
+      zfs_state="${zfs_state} [estándar]"
+    fi
   elif [ -d /run/live ]; then
     zfs_state="Modo Live ISO (sin pool zroot instalado aún)"
   else
     zfs_state="Sin pool zroot activo"
+  fi
+
+  if command -v chronyc >/dev/null 2>&1 && chronyc tracking >/dev/null 2>&1; then
+    ntp_state=$(chronyc tracking 2>/dev/null | awk -F': ' '/Leap status/{l=$2} /Reference ID/{r=$2} END{if(r) printf "chrony (%s · %s)", r, l; else print "chrony"}')
+  elif command -v timedatectl >/dev/null 2>&1; then
+    local ts
+    ts=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo "no")
+    [ "$ts" = "yes" ] && ntp_state="sincronizado (NTP)"
   fi
 
   local bat
@@ -47,9 +61,10 @@ cmd_status() {
   printf '  Memoria    : %s MiB / %s MiB\n' "$mem_used" "$mem_total"
   printf '  Red IPv4   : %s\n' "${ips:-sin enlace}"
   printf '  ZFS        : %s\n' "$zfs_state"
+  printf '  NTP / Reloj: %s\n' "$ntp_state"
   printf '  SAI/Batería: %s\n' "$bat_info"
   printf '  Servicios  :'
-  for svc in NetworkManager cockpit.socket nftables fail2ban apparmor; do
+  for svc in NetworkManager cockpit.socket nftables fail2ban apparmor chrony; do
     if systemctl is-active --quiet "$svc" 2>/dev/null; then
       printf ' %s[OK]' "$svc"
     else
@@ -595,15 +610,121 @@ cmd_security() {
   printf '\n'
 }
 
+cmd_backup() {
+  local sub="${1:-list}"
+  shift || true
+  command -v zfs >/dev/null 2>&1 && zfs list -H zroot/DATA >/dev/null 2>&1 || err "Dataset zroot/DATA no disponible."
+
+  case "$sub" in
+    list)
+      printf '%-44s %-8s %s\n' "SNAPSHOT" "USADO" "CREADO"
+      zfs list -H -t snapshot -o name,used,creation -r zroot/DATA 2>/dev/null | grep '@backup-' || \
+        log "Sin snapshots '@backup-*' aún en zroot/DATA."
+      ;;
+    create)
+      require_root backup create "$@"
+      local raw_tag="${1:-$(date +%Y%m%d-%H%M%S)}"
+      local snap_name
+      if [[ "$raw_tag" == backup-* ]]; then
+        snap_name="$raw_tag"
+      else
+        snap_name="backup-${raw_tag}"
+      fi
+      [[ "$snap_name" =~ ^[A-Za-z0-9._-]{1,48}$ ]] || err "Etiqueta inválida '$raw_tag'."
+      zfs snapshot -r "zroot/DATA@${snap_name}"
+      log "Snapshot recursivo creado: zroot/DATA@${snap_name}"
+      ;;
+    restore)
+      require_root backup restore "$@"
+      local raw_tag="${1:-}" yes_flag="${2:-}"
+      [ -n "$raw_tag" ] || err "Uso: sudo sovr backup restore <etiqueta> [--yes]"
+      local snap_name="$raw_tag"
+      [[ "$snap_name" != backup-* ]] && snap_name="backup-${snap_name}"
+      zfs list -H -t snapshot "zroot/DATA@${snap_name}" >/dev/null 2>&1 || err "No existe zroot/DATA@${snap_name}."
+      if [ "$yes_flag" != "--yes" ]; then
+        printf "Se restaurarán zroot/DATA y sus datasets hijos al estado '@%s'. ¿Continuar? [s/N]: " "$snap_name"
+        read -r ans
+        [[ "$ans" =~ ^[sSyY]$ ]] || { log "Cancelado."; return 0; }
+      fi
+      local ds
+      while IFS= read -r ds; do
+        [ -n "$ds" ] || continue
+        if zfs list -H -t snapshot "${ds}@${snap_name}" >/dev/null 2>&1; then
+          zfs rollback -r "${ds}@${snap_name}"
+          log "Restaurado ${ds}@${snap_name}"
+        fi
+      done < <(zfs list -H -o name -r zroot/DATA)
+      ;;
+    export)
+      require_root backup export "$@"
+      local raw_tag="${1:-}" out_file="${2:-}"
+      [ -n "$raw_tag" ] && [ -n "$out_file" ] || err "Uso: sudo sovr backup export <etiqueta> <archivo.zfs.zst>"
+      command -v zstd >/dev/null 2>&1 || err "Falta 'zstd' para exportar el flujo."
+      local snap_name="$raw_tag"
+      [[ "$snap_name" != backup-* ]] && snap_name="backup-${snap_name}"
+      zfs list -H -t snapshot "zroot/DATA@${snap_name}" >/dev/null 2>&1 || err "No existe zroot/DATA@${snap_name}."
+      local enc_prop send_flags="-R"
+      enc_prop=$(zfs get -H -o value encryption zroot/DATA 2>/dev/null || echo "off")
+      if [ -n "$enc_prop" ] && [ "$enc_prop" != "off" ] && [ "$enc_prop" != "-" ]; then
+        send_flags="-w -R"
+        log "Pool cifrado (${enc_prop}): exportando flujo raw zero-knowledge (-w)."
+      fi
+      # shellcheck disable=SC2086
+      zfs send $send_flags "zroot/DATA@${snap_name}" | zstd -T0 -3 -f -o "$out_file"
+      chmod 0600 "$out_file"
+      log "Backup exportado en: $out_file"
+      ;;
+    *)
+      err "Uso: sovr backup <create|list|restore|export>"
+      ;;
+  esac
+}
+
+cmd_ca() {
+  local sub="${1:-export}" dst="${2:-./sovr-local-ca.crt}"
+  local ca_crt="/etc/sovr/pki/sovr-local-ca.crt"
+  case "$sub" in
+    export)
+      if [ ! -f "$ca_crt" ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+          ensure_cockpit_local_ca
+        else
+          err "Aún no existe ${ca_crt}. Ejecuta 'sudo sovr ca export' para generarla y exportarla."
+        fi
+      fi
+      if [ "$dst" = "-" ]; then
+        cat "$ca_crt"
+        return 0
+      fi
+      cp -f "$ca_crt" "$dst"
+      chmod 0644 "$dst"
+      printf 'CA raíz local exportada en: %s\n\n' "$dst"
+      cat <<'EOF'
+Para confiar en este certificado (y quitar el aviso "No seguro" en Cockpit):
+  • macOS   : sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain sovr-local-ca.crt
+  • Linux   : sudo cp sovr-local-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates
+  • Windows : Doble clic en .crt -> Instalar en "Entidades de certificación raíz de confianza"
+  • iOS     : AirDrop/descarga el .crt -> Ajustes > Perfil descargado -> Ajustes > Información > Certificados
+EOF
+      ;;
+    *)
+      err "Uso: sovr ca export [ruta_destino|-]"
+      ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 SOVR Node OS CLI v${SOVR_VERSION}
 
 Uso: sovr <subcomando> [argumentos]
-  install                   Instalador TUI offline sobre OpenZFS A/B + ZFSBootMenu
-  status                    Estado global del nodo (ZFS, red, SAI/batería, servicios)
+  install                   Instalador TUI / YAML sobre OpenZFS A/B + ZFSBootMenu
+  status                    Estado global del nodo (ZFS, NTP, red, SAI, servicios)
   ab <status|list|clone|activate|rollback|delete>
                             Gestión de entornos de arranque A/B (alias: be)
+  backup <create|list|restore|export>
+                            Snapshots y backups portables OpenZFS sobre zroot/DATA
+  ca export [archivo|-]     Exporta la CA local TLS de SOVR para navegadores clientes
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
                             Módulos bajo demanda: cockpit, ui, tfg-media, vbox-guest
@@ -620,6 +741,8 @@ case "${1:-help}" in
   install)      shift; cmd_install "$@" ;;
   status)       shift; cmd_status "$@" ;;
   ab|be)        shift; cmd_ab "$@" ;;
+  backup)       shift; cmd_backup "$@" ;;
+  ca)           shift; cmd_ca "$@" ;;
   update)       shift; cmd_update "$@" ;;
   modules)      shift; cmd_modules "$@" ;;
   ui)           shift; cmd_ui "$@" ;;

@@ -9,7 +9,7 @@ OUT_DIR="${REPO_ROOT}/out"
 ZBM_CACHE_DIR="${SCRIPT_DIR}/.zbm-cache"
 ZBM_EFI="${ZBM_CACHE_DIR}/zfsbootmenu.efi"
 ZBM_URL="https://github.com/zbm-dev/zfsbootmenu/releases/download/v3.1.0/zfsbootmenu-release-x86_64-v3.1.0-linux6.12.EFI"
-ISO_NAME="SOVR-Node-OS-1.0-amd64.iso"
+ISO_NAME="SOVR-Node-OS-1.1-amd64.iso"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "ERROR: build-iso.sh debe ejecutarse como root (usa: sudo ./build-iso.sh)." >&2
@@ -57,7 +57,7 @@ lb config \
   --debian-installer none \
   --memtest none \
   --checksums sha256 \
-  --iso-application "SOVR Node OS 1.0" \
+  --iso-application "SOVR Node OS 1.1" \
   --iso-publisher "SOVR Systems" \
   --iso-volume "SOVR_NODE_OS" \
   --bootappend-live "boot=live components noprompt quiet splash loglevel=3 apparmor=1 security=apparmor init_on_alloc=1 slab_nomerge randomize_kstack_offset=on vsyscall=none pti=on consoleblank=0 hostname=sovr-node username=sovr locales=es_ES.UTF-8 keyboard-layouts=es"
@@ -86,6 +86,7 @@ mkdir -p \
   config/includes.chroot/usr/share/pam-configs \
   config/includes.chroot/etc/aide/aide.conf.d \
   config/includes.chroot/etc/apt \
+  config/includes.chroot/etc/lynis \
   config/includes.chroot/etc/audit/rules.d \
   config/includes.chroot/etc/profile.d \
   config/includes.chroot/etc/initramfs-tools/hooks \
@@ -134,6 +135,7 @@ install -m 0644 "${NODE_OS_DIR}/hardening/pam/faillock.conf" config/includes.chr
 cp -a "${NODE_OS_DIR}/hardening/pam/pam-configs/"* config/includes.chroot/usr/share/pam-configs/
 install -m 0644 "${NODE_OS_DIR}/hardening/aide/99_sovr_exclude" config/includes.chroot/etc/aide/aide.conf.d/99_sovr_exclude
 install -m 0644 "${NODE_OS_DIR}/hardening/apt/listchanges.conf" config/includes.chroot/etc/apt/listchanges.conf
+install -m 0644 "${NODE_OS_DIR}/hardening/lynis/custom.prf" config/includes.chroot/etc/lynis/custom.prf
 install -m 0640 "${NODE_OS_DIR}/hardening/audit/90-sovr-audit.rules" config/includes.chroot/etc/audit/rules.d/90-sovr-audit.rules
 install -m 0644 "${NODE_OS_DIR}/hardening/profile.d/90-sovr-shell.sh" config/includes.chroot/etc/profile.d/90-sovr-shell.sh
 cp -a "${NODE_OS_DIR}/hardening/systemd/"*.service.d config/includes.chroot/etc/systemd/system/

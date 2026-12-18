@@ -564,7 +564,7 @@ def load_autoinstall_yaml(source: str) -> dict[str, Any]:
     """Carga un archivo YAML de autoinstall desde ruta local o URL HTTP/HTTPS."""
     parsed = urllib.parse.urlparse(source)
     if parsed.scheme in ("http", "https"):
-        req = urllib.request.Request(source, headers={"User-Agent": "SOVR-Node-Installer/1.0"})
+        req = urllib.request.Request(source, headers={"User-Agent": "SOVR-Node-Installer/1.1"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             text = resp.read().decode("utf-8")
     else:
@@ -593,7 +593,7 @@ def dump_autoinstall_yaml(cfg: dict[str, Any]) -> str:
     apt_pkgs = sorted(set(cfg.get("apt_packages", [])))
 
     lines = [
-        "# SOVR Node OS 1.0 — Perfil de instalación automática (YAML v1)",
+        "# SOVR Node OS 1.1 — Perfil de instalación automática (YAML v1)",
         "version: 1",
         f"locale: {_yaml_quote(str(cfg.get('locale', 'es_ES.UTF-8')))}",
         f"keymap: {_yaml_quote(str(cfg.get('keymap', 'es')))}",

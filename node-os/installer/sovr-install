@@ -268,6 +268,7 @@ PY
   zfs create -o mountpoint=/var/backups/sovr -o setuid=off -o devices=off -o exec=off zroot/DATA/backups
   zfs create -o mountpoint=/var/log -o setuid=off -o devices=off -o exec=off zroot/DATA/log
   zfs create -o mountpoint=/var/tmp -o setuid=off -o devices=off zroot/DATA/vartmp
+  zfs create -o mountpoint=/var/cache -o setuid=off -o devices=off -o exec=off zroot/DATA/cache
   zfs mount -a
   chmod 1777 "${TARGET}/var/tmp"
 

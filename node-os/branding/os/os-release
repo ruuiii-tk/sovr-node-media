@@ -1,7 +1,7 @@
-PRETTY_NAME="SOVR Node OS 1.0 (Trixie Base)"
+PRETTY_NAME="SOVR Node OS 1.1 (Trixie Base)"
 NAME="SOVR Node OS"
-VERSION_ID="1.0"
-VERSION="1.0 (Sovereign)"
+VERSION_ID="1.1"
+VERSION="1.1 (Sovereign)"
 VERSION_CODENAME=trixie
 ID=sovr-node
 ID_LIKE=debian

@@ -1,0 +1,15 @@
+# SOVR Node OS 1.1 — Perfil Lynis calibrado con justificaciones arquitectónicas
+#
+# 1. FIRE-4512: Falso positivo de Lynis porque usamos nftables nativo (table inet sovr_filter)
+#    con política DROP en lugar de reglas legacy iptables.
+skip-test=FIRE-4512
+#
+# 2. KRNL-6000 (kernel.modules_disabled): Mantener carga dinámica de módulos es necesario
+#    para OpenZFS, contenedores rootless (overlay/tun) y WireGuard bajo demanda.
+skip-test=KRNL-6000:kernel.modules_disabled
+#
+# 3. FILE-6310: /var/lib/dpkg debe residir dentro del BE A/B (zroot/ROOT/sovr-*) para
+#    garantizar rollbacks atómicos coherentes; los datos pesados (/var/log, /var/tmp,
+#    /var/cache, /var/lib/containers, /var/lib/sovr/mysql y /var/backups/sovr) sí están
+#    aislados en datasets dedicados de zroot/DATA/*.
+skip-test=FILE-6310

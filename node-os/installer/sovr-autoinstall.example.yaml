@@ -1,4 +1,4 @@
-# SOVR Node OS 1.0 — Plantilla de instalación desatendida (YAML v1)
+# SOVR Node OS 1.1 — Plantilla de instalación desatendida (YAML v1)
 # Uso: sudo sovr install --autoinstall /ruta/sovr-autoinstall.yaml
 version: 1
 

@@ -1,6 +1,6 @@
 
   ====================================================================
-    SOVR NODE OS 1.0 — Plataforma de servidor soberano bare metal
+    SOVR NODE OS 1.1 — Plataforma de servidor soberano bare metal
     Base: Debian 13 (trixie) | OpenZFS A/B | Podman | Cockpit | Plymouth
   ====================================================================
 

@@ -9,6 +9,7 @@ btop
 nano
 less
 dnsutils
+chrony
 smartmontools
 nvme-cli
 lm-sensors
