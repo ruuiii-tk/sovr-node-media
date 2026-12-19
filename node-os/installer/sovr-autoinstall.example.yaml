@@ -1,4 +1,4 @@
-# SOVR Node OS 1.1 — Plantilla de instalación desatendida (YAML v1)
+# SOVR Node OS 1.2 — Plantilla de instalación desatendida (YAML v1)
 # Uso: sudo sovr install --autoinstall /ruta/sovr-autoinstall.yaml
 version: 1
 
@@ -36,6 +36,7 @@ catalog:
 
 hardware:
   install_vbox_guest: auto   # auto | true | false
+  install_vmware_guest: auto # auto | true | false
   install_ui: false          # Visor kiosco GTK4/WebKitGTK 6.0 (sovr ui)
 
 modules: []

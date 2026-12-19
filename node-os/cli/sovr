@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOVR_VERSION="1.1.0"
+SOVR_VERSION="1.2.0"
 MODULES_STATE_DIR="/var/lib/sovr/modules"
 
 log()  { printf '[sovr] %s\n' "$*"; }
@@ -336,6 +336,7 @@ mod_installed() {
     tfg-media) dpkg -s wireguard-tools mesa-va-drivers >/dev/null 2>&1 ;;
     cockpit)   systemctl is-enabled --quiet cockpit.socket 2>/dev/null ;;
     files)     dpkg -s cockpit-files >/dev/null 2>&1 ;;
+    vmware-guest) dpkg -s open-vm-tools >/dev/null 2>&1 ;;
     vbox-guest)
       command -v VBoxService >/dev/null 2>&1 || [ -x /usr/sbin/VBoxService ] || ls /opt/VBoxGuestAdditions-*/sbin/VBoxService >/dev/null 2>&1
       ;;
@@ -362,7 +363,7 @@ cmd_modules() {
   local mod="${2:-}"
   case "$action" in
     list)
-      for m in cockpit files ui tfg-media vbox-guest; do
+      for m in cockpit files ui tfg-media vmware-guest vbox-guest; do
         if mod_installed "$m"; then
           printf '  [instalado]  %s\n' "$m"
         else
@@ -414,13 +415,20 @@ NFT
           touch "${MODULES_STATE_DIR}/files"
           log "Módulo 'files' (cockpit-files) instalado. Recarga Cockpit para ver 'Archivos' en el menú lateral."
           ;;
+        vmware-guest)
+          apt-get update
+          apt-get install -y --no-install-recommends open-vm-tools
+          systemctl enable --now open-vm-tools.service 2>/dev/null || systemctl enable open-vm-tools.service 2>/dev/null || true
+          touch "${MODULES_STATE_DIR}/vmware-guest"
+          log "VMware Tools (open-vm-tools) instaladas y activadas."
+          ;;
         vbox-guest)
           install_vbox_guest_additions
           touch "${MODULES_STATE_DIR}/vbox-guest"
           log "VirtualBox Guest Additions instaladas. Reinicia la VM si cambiaste de versión."
           ;;
         *)
-          err "Módulo desconocido '$mod'. Disponibles: cockpit, files, ui, tfg-media, vbox-guest"
+          err "Módulo desconocido '$mod'. Disponibles: cockpit, files, ui, tfg-media, vmware-guest, vbox-guest"
           ;;
       esac
       ;;
@@ -450,6 +458,12 @@ NFT
           apt-get autoremove -y
           rm -f "${MODULES_STATE_DIR}/files"
           ;;
+        vmware-guest)
+          systemctl disable --now open-vm-tools.service 2>/dev/null || true
+          apt-get purge -y open-vm-tools || true
+          apt-get autoremove -y
+          rm -f "${MODULES_STATE_DIR}/vmware-guest"
+          ;;
         vbox-guest)
           systemctl disable --now sovr-vbox-drm.service 2>/dev/null || true
           rm -f /etc/systemd/system/sovr-vbox-drm.service
@@ -465,7 +479,7 @@ NFT
       esac
       ;;
     *)
-      err "Uso: sovr modules <list|install|remove> [cockpit|files|ui|tfg-media|vbox-guest]"
+      err "Uso: sovr modules <list|install|remove> [cockpit|files|ui|tfg-media|vmware-guest|vbox-guest]"
       ;;
   esac
 }
@@ -498,22 +512,40 @@ cmd_ui() {
   chmod 0700 "$XDG_RUNTIME_DIR"
 
   local viewer_args=()
-  if systemd-detect-virt --quiet 2>/dev/null; then
-    export WLR_RENDERER=pixman
-    export WLR_NO_HARDWARE_CURSORS=1
-    export WLR_DRM_NO_ATOMIC=1
-    export GSK_RENDERER=cairo
-    export WEBKIT_DISABLE_DMABUF_RENDERER=1
-    export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
-    if [ "${SOVR_UI_GL:-0}" = "1" ]; then
-      export LIBGL_ALWAYS_SOFTWARE=1
-    fi
-    viewer_args+=(--vm)
-  fi
-
+  local virt_type=""
   local ui_log="${XDG_RUNTIME_DIR}/sovr-ui.log"
   local rc=0
-  cage -s -- python3 "$viewer" "${viewer_args[@]}" "$target_url" 2>"$ui_log" || rc=$?
+  virt_type=$(systemd-detect-virt 2>/dev/null || true)
+
+  if [ "$virt_type" = "vmware" ] && [ "${SOVR_UI_SW:-0}" != "1" ]; then
+    export WLR_NO_HARDWARE_CURSORS=1
+    export WEBKIT_DISABLE_DMABUF_RENDERER=1
+    export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
+    viewer_args+=(--vm)
+    cage -s -- python3 "$viewer" "${viewer_args[@]}" "$target_url" 2>"$ui_log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      warn "El modo acelerado vmwgfx devolvió código ${rc}; reintentando con renderizado software (pixman + cairo)..."
+      export WLR_RENDERER=pixman
+      export WLR_DRM_NO_ATOMIC=1
+      export GSK_RENDERER=cairo
+      rc=0
+      cage -s -- python3 "$viewer" "${viewer_args[@]}" "$target_url" 2>"$ui_log" || rc=$?
+    fi
+  else
+    if systemd-detect-virt --quiet 2>/dev/null; then
+      export WLR_RENDERER=pixman
+      export WLR_NO_HARDWARE_CURSORS=1
+      export WLR_DRM_NO_ATOMIC=1
+      export GSK_RENDERER=cairo
+      export WEBKIT_DISABLE_DMABUF_RENDERER=1
+      export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
+      if [ "${SOVR_UI_GL:-0}" = "1" ]; then
+        export LIBGL_ALWAYS_SOFTWARE=1
+      fi
+      viewer_args+=(--vm)
+    fi
+    cage -s -- python3 "$viewer" "${viewer_args[@]}" "$target_url" 2>"$ui_log" || rc=$?
+  fi
   if [ "$rc" -eq 0 ]; then
     clear 2>/dev/null || true
   else
@@ -620,6 +652,8 @@ cmd_security() {
   printf '  AIDE DB             : %s\n' "$([ -f /var/lib/aide/aide.db ] && ls -lh /var/lib/aide/aide.db | awk '{print "OK (" $5 ")"}' || echo 'no inicializada')"
   printf '  rkhunter            : %s\n' "$(command -v rkhunter >/dev/null 2>&1 && echo 'instalado' || echo 'no instalado')"
   printf '  pam_faillock        : %s\n' "$([ -f /etc/security/faillock.conf ] && echo 'configurado' || echo 'no configurado')"
+  printf '  2FA TOTP            : %s\n' "$(grep -q 'SOVR-2FA' /etc/pam.d/cockpit /etc/pam.d/sshd 2>/dev/null && echo 'ACTIVADO (cockpit/sshd)' || echo 'desactivado (opcional: sudo sovr 2fa enable)')"
+  printf '  DNS-over-TLS        : %s\n' "$([ -f /etc/systemd/resolved.conf.d/90-sovr-dot.conf ] && systemctl is-active --quiet systemd-resolved 2>/dev/null && echo 'ACTIVADO (systemd-resolved)' || echo 'estándar (NetworkManager)')"
   printf '  USBGuard            : %s\n' "$(systemctl is-active usbguard 2>/dev/null || echo no-instalado)"
   printf '  SSH key-only        : %s\n' "$([ -f /etc/ssh/sshd_config.d/95-sovr-keyonly.conf ] && echo 'ACTIVADO' || echo 'desactivado (allow contraseña + clave)')"
 
@@ -852,6 +886,152 @@ cmd_cockpit_mode() {
   esac
 }
 
+cmd_2fa() {
+  local sub="${1:-status}"
+  local target_user="${2:-${SUDO_USER:-sovr}}"
+  local pam_line="auth required pam_google_authenticator.so nullok # SOVR-2FA"
+  local ssh_cfg="/etc/ssh/sshd_config.d/96-sovr-2fa.conf"
+
+  case "$sub" in
+    status)
+      printf '=== 2FA TOTP SOVR Node OS ===\n'
+      printf '  Cockpit PAM : %s\n' "$(grep -q 'SOVR-2FA' /etc/pam.d/cockpit 2>/dev/null && echo 'ACTIVADO' || echo 'desactivado')"
+      printf '  OpenSSH PAM : %s\n' "$(grep -q 'SOVR-2FA' /etc/pam.d/sshd 2>/dev/null && echo 'ACTIVADO' || echo 'desactivado')"
+      printf '  Paquete     : %s\n' "$(command -v google-authenticator >/dev/null 2>&1 && echo 'instalado' || echo 'no instalado')"
+      ;;
+    enable)
+      require_root 2fa enable "$target_user"
+      command -v google-authenticator >/dev/null 2>&1 || err "Falta libpam-google-authenticator. Instálalo con: sudo apt install -y libpam-google-authenticator"
+      id "$target_user" >/dev/null 2>&1 || err "Usuario '$target_user' no encontrado."
+      log "Generando secreto TOTP para '${target_user}' (escanea el QR con tu app 2FA)..."
+      su - "$target_user" -c 'google-authenticator -t -d -f -r 3 -R 30 -w 3'
+      local pf
+      for pf in /etc/pam.d/cockpit /etc/pam.d/sshd; do
+        if [ -f "$pf" ] && ! grep -q 'SOVR-2FA' "$pf"; then
+          cp -a "$pf" "${pf}.sovr-2fa-bak"
+          printf '\n%s\n' "$pam_line" >> "$pf"
+        fi
+      done
+      mkdir -p /etc/ssh/sshd_config.d
+      printf '# Habilitar challenge-response para TOTP en SSH\nKbdInteractiveAuthentication yes\n' > "$ssh_cfg"
+      chmod 0644 "$ssh_cfg"
+      if ! sshd -t 2>/dev/null; then
+        rm -f "$ssh_cfg"
+        for pf in /etc/pam.d/cockpit /etc/pam.d/sshd; do
+          [ -f "${pf}.sovr-2fa-bak" ] && mv -f "${pf}.sovr-2fa-bak" "$pf" || true
+        done
+        err "sshd -t rechazó la configuración 2FA; cambios revertidos."
+      fi
+      rm -f /etc/pam.d/cockpit.sovr-2fa-bak /etc/pam.d/sshd.sovr-2fa-bak
+      systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.service 2>/dev/null || true
+      systemctl try-restart cockpit.service 2>/dev/null || true
+      log "2FA TOTP activado en Cockpit y SSH para '${target_user}'. TTY1 y sudo siguen intactos."
+      ;;
+    disable)
+      require_root 2fa disable "$target_user"
+      local pf
+      for pf in /etc/pam.d/cockpit /etc/pam.d/sshd; do
+        [ -f "$pf" ] && sed -i '/SOVR-2FA/d' "$pf" || true
+      done
+      rm -f "$ssh_cfg"
+      sshd -t 2>/dev/null || true
+      systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.service 2>/dev/null || true
+      systemctl try-restart cockpit.service 2>/dev/null || true
+      log "2FA TOTP desactivado en Cockpit y SSH."
+      ;;
+    *)
+      err "Uso: sovr 2fa <status|enable [usuario]|disable [usuario]>"
+      ;;
+  esac
+}
+
+cmd_aide() {
+  local sub="${1:-status}"
+  local state_json="/var/lib/sovr/aide-last-check.json"
+  case "$sub" in
+    status)
+      printf '=== Integridad AIDE ===\n'
+      printf '  Base DB : %s\n' "$([ -f /var/lib/aide/aide.db ] && ls -lh /var/lib/aide/aide.db | awk '{print "OK (" $5 ")"}' || echo 'no inicializada')"
+      printf '  Timer   : %s\n' "$(systemctl is-enabled sovr-aide-check.timer 2>/dev/null || echo deshabilitado)"
+      if [ -f "$state_json" ]; then
+        cat "$state_json"
+        printf '\n'
+      else
+        printf '  Última verificación: sin registros aún (ejecuta: sudo sovr aide check)\n'
+      fi
+      ;;
+    check)
+      require_root aide check
+      if [ -x /usr/local/sbin/sovr-aide-check ]; then
+        exec /usr/local/sbin/sovr-aide-check
+      fi
+      command -v aide >/dev/null 2>&1 || err "AIDE no está instalado."
+      aide --check --config /etc/aide/aide.conf
+      ;;
+    update)
+      require_root aide update
+      command -v aideinit >/dev/null 2>&1 || err "aideinit no está instalado."
+      log "Regenerando base de integridad /var/lib/aide/aide.db..."
+      aideinit -y -f
+      log "Base AIDE actualizada."
+      ;;
+    *)
+      err "Uso: sovr aide <status|check|update>"
+      ;;
+  esac
+}
+
+cmd_dns() {
+  local sub="${1:-status}" arg="${2:-}"
+  local dot_cfg="/etc/systemd/resolved.conf.d/90-sovr-dot.conf"
+  case "$sub" in
+    status)
+      printf '=== Resolución DNS ===\n'
+      printf '  DNS-over-TLS     : %s\n' "$([ -f "$dot_cfg" ] && echo 'configurado' || echo 'desactivado')"
+      printf '  systemd-resolved : %s\n' "$(systemctl is-active systemd-resolved 2>/dev/null || echo inactive)"
+      grep '^nameserver' /etc/resolv.conf 2>/dev/null | sed 's/^/  /' || true
+      ;;
+    dot)
+      require_root dns dot "$arg"
+      case "$arg" in
+        on)
+          export DEBIAN_FRONTEND=noninteractive
+          if ! dpkg -s systemd-resolved >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y --no-install-recommends systemd-resolved
+          fi
+          mkdir -p /etc/systemd/resolved.conf.d
+          cat > "$dot_cfg" <<'DOT'
+[Resolve]
+DNS=9.9.9.9#dns.quad9.net 1.1.1.1#cloudflare-dns.com
+FallbackDNS=9.9.9.10#dns.quad9.net 1.0.0.1#cloudflare-dns.com
+DNSOverTLS=yes
+MulticastDNS=no
+LLMNR=no
+DOT
+          chmod 0644 "$dot_cfg"
+          systemctl enable --now systemd-resolved.service
+          ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+          systemctl reload NetworkManager.service 2>/dev/null || true
+          log "DNS-over-TLS activado (Quad9 + Cloudflare, Avahi mDNS preservado en UDP 5353)."
+          ;;
+        off)
+          rm -f "$dot_cfg"
+          systemctl disable --now systemd-resolved.service 2>/dev/null || true
+          systemctl reload NetworkManager.service 2>/dev/null || systemctl restart NetworkManager.service 2>/dev/null || true
+          log "DNS-over-TLS desactivado; gestión devuelta a NetworkManager."
+          ;;
+        *)
+          err "Uso: sudo sovr dns dot <on|off>"
+          ;;
+      esac
+      ;;
+    *)
+      err "Uso: sovr dns <status|dot on|off>"
+      ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 SOVR Node OS CLI v${SOVR_VERSION}
@@ -866,9 +1046,14 @@ Uso: sovr <subcomando> [argumentos]
   ca export [archivo|-]     Exporta la CA local TLS de SOVR para navegadores clientes
   update                    Actualización segura con snapshot ZFS previo
   modules <list|install|remove> [mod]
-                            Módulos bajo demanda: cockpit, files, ui, tfg-media, vbox-guest
+                            Módulos bajo demanda: cockpit, files, ui, tfg-media, vmware-guest, vbox-guest
   ui [url]                  Arranca interfaz web kiosco (cage + WebKitGTK 6.0)
   security [--audit]        Resumen de hardening y auditoría Lynis opcional
+  2fa <status|enable|disable> [usuario]
+                            Segundo factor TOTP opcional en Cockpit y SSH
+  aide <status|check|update>
+                            Verificación y actualización de integridad AIDE
+  dns <status|dot on|off>   Estado y cifrado DNS-over-TLS (systemd-resolved)
   usb <status|list|allow|block|init-policy>
                             Gestión de dispositivos USBGuard
   ssh <status|key-only on|off>
@@ -890,6 +1075,9 @@ case "${1:-help}" in
   modules)      shift; cmd_modules "$@" ;;
   ui)           shift; cmd_ui "$@" ;;
   security)     shift; cmd_security "$@" ;;
+  2fa)          shift; cmd_2fa "$@" ;;
+  aide)         shift; cmd_aide "$@" ;;
+  dns)          shift; cmd_dns "$@" ;;
   usb)          shift; cmd_usb "$@" ;;
   ssh)          shift; cmd_ssh "$@" ;;
   cockpit-mode) shift; cmd_cockpit_mode "$@" ;;

@@ -8,6 +8,7 @@
     files: "Explorador web oficial de archivos (trixie-backports)",
     ui: "Kiosco gráfico ligero local (cage + WebKitGTK 6.0) con 'sovr ui'",
     "tfg-media": "WireGuard + aceleración VA-API + puertos 443/51820",
+    "vmware-guest": "VMware Tools (open-vm-tools) para VMware Fusion/ESXi",
     "vbox-guest": "VirtualBox Guest Additions y resolución automática",
   };
 
@@ -520,6 +521,10 @@
       "systemctl is-active usbguard 2>/dev/null || echo inactive",
       "[ -f /var/lib/aide/aide.db ] && echo aide_ok || echo aide_missing",
       "[ -f /etc/ssh/sshd_config.d/95-sovr-keyonly.conf ] && echo ssh_keyonly || echo ssh_pass",
+      "grep -q 'SOVR-2FA' /etc/pam.d/cockpit /etc/pam.d/sshd 2>/dev/null && echo tfa_on || echo tfa_off",
+      "[ -f /etc/systemd/resolved.conf.d/90-sovr-dot.conf ] && systemctl is-active --quiet systemd-resolved 2>/dev/null && echo dot_on || echo dot_off",
+      "cat /var/lib/sovr/aide-last-check.json 2>/dev/null | tr '\\n' ' ' || true",
+      "echo ''",
       "echo '===SOVR:NFT==='; nft list chain inet sovr_filter input 2>/dev/null | grep -E 'dport|policy' || true",
       "echo '===SOVR:F2B==='; for j in sshd cockpit; do fail2ban-client status \"$j\" 2>/dev/null | grep -E '(Status for|Currently banned|Banned IP list)' || true; done",
       "echo '===SOVR:USB==='; usbguard list-devices 2>/dev/null || true",
@@ -528,14 +533,27 @@
     runCmd(["sh", "-c", secCmd], { superuser: "try" }).done((raw) => {
       const sec = parseSections(raw);
       const st = sec.STACK || [];
-      const [nftSt, f2bSt, aaSt, audSt, usbSt, aideSt, sshMode] = st.map((x) => (x || "").trim());
+      const [nftSt, f2bSt, aaSt, audSt, usbSt, aideSt, sshMode, tfaSt, dotSt] = st.map((x) => (x || "").trim());
+      let aideLabel = aideSt === "aide_ok" ? "AIDE DB OK" : "AIDE sin DB";
+      const aideJsonLine = st.slice(9).join(" ").trim();
+      if (aideJsonLine.startsWith("{")) {
+        try {
+          const aj = JSON.parse(aideJsonLine);
+          if (aj.status === "clean") aideLabel = "AIDE limpio";
+          else if (aj.status === "changes") aideLabel = "AIDE cambios";
+        } catch (_) {
+          /* ignore */
+        }
+      }
       const pills = [
         { lbl: "nftables", ok: nftSt === "active" },
         { lbl: "Fail2Ban", ok: f2bSt === "active" },
         { lbl: "AppArmor", ok: aaSt === "active" },
         { lbl: "auditd", ok: audSt === "active" },
         { lbl: "USBGuard", ok: usbSt === "active" },
-        { lbl: aideSt === "aide_ok" ? "AIDE DB OK" : "AIDE sin DB", ok: aideSt === "aide_ok" },
+        { lbl: aideLabel, ok: aideSt === "aide_ok" && aideLabel !== "AIDE cambios" },
+        { lbl: tfaSt === "tfa_on" ? "2FA TOTP" : "2FA opcional", ok: tfaSt === "tfa_on" },
+        { lbl: dotSt === "dot_on" ? "DNS DoT" : "DNS estándar", ok: dotSt === "dot_on" },
       ];
       $("sec-stack-pills").innerHTML = pills
         .map((p) => `<span class="badge ${p.ok ? "ok" : "warn"}">${esc(p.lbl)}</span>`)
@@ -855,6 +873,12 @@
     $("btn-lynis-run").addEventListener("click", () => {
       runStreamingModal("Auditoría Lynis (SOVR-Security)", ["sovr", "security", "--audit"], () => loadSecurity());
     });
+    const aideBtn = $("btn-aide-run");
+    if (aideBtn) {
+      aideBtn.addEventListener("click", () => {
+        runStreamingModal("Verificación de integridad AIDE", ["sovr", "aide", "check"], () => loadSecurity());
+      });
+    }
     $("btn-ssh-toggle").addEventListener("click", () => {
       const nextMode = $("btn-ssh-toggle").dataset.nextMode || "on";
       runRoot(["sovr", "ssh", "key-only", nextMode])

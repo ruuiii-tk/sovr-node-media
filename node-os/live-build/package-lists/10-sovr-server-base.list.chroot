@@ -44,6 +44,7 @@ apt-show-versions
 rkhunter
 needrestart
 libpam-pwquality
+libpam-google-authenticator
 python3-yaml
 acct
 sysstat

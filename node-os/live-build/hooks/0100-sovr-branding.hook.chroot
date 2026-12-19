@@ -141,8 +141,9 @@ if [ -d /etc/usbguard ]; then
   fi
 fi
 
-# Habilitar servicios del servidor y enmascarar rc-local
+# Habilitar servicios del servidor y enmascarar unidades innecesarias
 systemctl mask rc-local.service 2>/dev/null || true
+systemctl mask usbguard-dbus.service 2>/dev/null || true
 systemctl enable NetworkManager.service || true
 systemctl enable chrony.service || true
 systemctl enable ssh.service || true
@@ -152,6 +153,7 @@ systemctl enable usbguard.service || true
 systemctl enable apparmor.service || true
 systemctl enable fail2ban.service || true
 systemctl enable sovr-battery-guard.timer || true
+systemctl enable sovr-aide-check.timer || true
 systemctl enable avahi-daemon.service || true
 systemctl enable auditd.service || true
 systemctl enable acct.service || true

@@ -3,7 +3,7 @@
 \e[1;37m  └──┐  │  │   \\  /   ├──┘ \e[0;90m  ──────────────────────────────\e[0m
 \e[1;37m  ───┘  └──┘    \\/    │  \\ \e[0;90m  Debian 13 LTS · OpenZFS · Podman\e[0m
 
-  SOVR Node OS 1.1 (Trixie Base)  |  Kernel \r  |  \n
+  SOVR Node OS 1.2 (Trixie Base)  |  Kernel \r  |  \n
   Red: \4  |  Panel: https://\4:9090  |  https://\n.local:9090
   Consola: sovr status  |  UI local: sovr ui  |  A/B: sovr ab
   Acceso privado autorizado · Sistema monitorizado y auditado.

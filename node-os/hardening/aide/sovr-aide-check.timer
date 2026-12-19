@@ -1,0 +1,10 @@
+[Unit]
+Description=SOVR Node OS — Temporizador semanal de integridad AIDE
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

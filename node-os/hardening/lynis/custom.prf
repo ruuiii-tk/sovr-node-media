@@ -1,4 +1,4 @@
-# SOVR Node OS 1.1 — Perfil Lynis calibrado con justificaciones arquitectónicas
+# SOVR Node OS 1.2 — Perfil Lynis calibrado con justificaciones arquitectónicas
 #
 # 1. FIRE-4512 / FIRE-4508: Falso positivo de Lynis porque usamos nftables nativo
 #    (table inet sovr_filter) con política DROP en lugar de reglas legacy iptables.

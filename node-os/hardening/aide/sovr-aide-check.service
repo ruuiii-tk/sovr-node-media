@@ -1,0 +1,9 @@
+[Unit]
+Description=SOVR Node OS — Verificación periódica de integridad AIDE
+ConditionPathExists=/var/lib/aide/aide.db
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sovr-aide-check
+Nice=19
+IOSchedulingClass=idle

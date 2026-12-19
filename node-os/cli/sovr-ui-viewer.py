@@ -137,7 +137,7 @@ window, window.background { background-color: #101216; }
         topbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         topbar.add_css_class("sovr-topbar")
 
-        lbl = Gtk.Label(label="SOVR Node OS 1.1 · TTY1")
+        lbl = Gtk.Label(label="SOVR Node OS 1.2 · TTY1")
         lbl.add_css_class("sovr-topbar-label")
         lbl.set_hexpand(True)
         lbl.set_halign(Gtk.Align.START)

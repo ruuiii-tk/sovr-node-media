@@ -186,6 +186,7 @@ with open(sys.argv[2], "w", encoding="utf-8") as out:
     out.write("NFT_PORTS=(" + " ".join(shlex.quote(p) for p in ports) + ")\n")
     out.write("ENABLE_SERVICES=(" + " ".join(shlex.quote(s) for s in svcs) + ")\n")
     put("INSTALL_VBOX_GUEST", "true" if cfg.get("install_vbox_guest") else "false")
+    put("INSTALL_VMWARE_GUEST", "true" if cfg.get("install_vmware_guest") else "false")
     put("INSTALL_UI", "true" if cfg.get("install_ui") else "false")
 PY
   # shellcheck disable=SC1090
@@ -406,6 +407,8 @@ if command -v usbguard >/dev/null 2>&1; then
   fi
   systemctl enable usbguard.service || true
 fi
+systemctl mask usbguard-dbus.service 2>/dev/null || true
+systemctl enable sovr-aide-check.timer 2>/dev/null || true
 systemctl enable zfs.target zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-import.target || true
 command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 || true
 EOF
@@ -432,6 +435,11 @@ EOF
   if [ "$INSTALL_VBOX_GUEST" = "true" ]; then
     install_vbox_guest_from_live
   fi
+  if [ "$INSTALL_VMWARE_GUEST" = "true" ]; then
+    if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" /usr/local/bin/sovr modules install vmware-guest >>"$LOG_FILE" 2>&1; then
+      echo "AVISO: No se pudo instalar 'vmware-guest'; ejecuta luego 'sudo sovr modules install vmware-guest'." | tee -a "$LOG_FILE"
+    fi
+  fi
   if [ "$INSTALL_UI" = "true" ]; then
     if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" /usr/local/bin/sovr modules install ui >>"$LOG_FILE" 2>&1; then
       last_err=$(tail -n 3 "$LOG_FILE" 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' || true)
@@ -439,7 +447,7 @@ EOF
     fi
   fi
   for mod in "${EXTRA_MODULES[@]}"; do
-    [ "$mod" = "ui" ] || [ "$mod" = "vbox-guest" ] || [ -z "$mod" ] && continue
+    [ "$mod" = "ui" ] || [ "$mod" = "vbox-guest" ] || [ "$mod" = "vmware-guest" ] || [ -z "$mod" ] && continue
     if ! DEBIAN_FRONTEND=noninteractive chroot "$TARGET" /usr/local/bin/sovr modules install "$mod" >>"$LOG_FILE" 2>&1; then
       echo "AVISO: No se pudo instalar módulo '${mod}'; reintenta con 'sudo sovr modules install ${mod}'." | tee -a "$LOG_FILE"
     fi
@@ -569,9 +577,10 @@ tui_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tui_mod)
 raw = sovr_catalog.load_autoinstall_yaml(sys.argv[1])
 is_vbox, _ = tui_mod.detect_virtualbox()
+is_vmware, _ = tui_mod.detect_vmware()
 iface, _, _ = tui_mod.detect_active_network()
 disks = tui_mod.list_target_disks()
-norm = sovr_catalog.normalize_autoinstall_cfg(raw, disks, is_vbox, iface)
+norm = sovr_catalog.normalize_autoinstall_cfg(raw, disks, is_vbox, iface, is_vmware=is_vmware)
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     json.dump(norm, fh)
 print(f"Autoinstall YAML válido -> Host: {norm['hostname']} | Discos: {','.join(norm['disks'])} | Propósito: {norm['purpose']} | APT: {','.join(norm['apt_packages']) or 'ninguno'}")

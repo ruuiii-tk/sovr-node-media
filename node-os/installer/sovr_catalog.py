@@ -18,7 +18,7 @@ SSH_KEY_RE = re.compile(
     r"^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com)\s+\S+"
 )
 
-ALLOWED_MODULES = frozenset({"ui", "tfg-media", "cockpit", "vbox-guest"})
+ALLOWED_MODULES = frozenset({"ui", "tfg-media", "cockpit", "files", "vbox-guest", "vmware-guest"})
 
 SERVER_PURPOSES: list[dict[str, Any]] = [
     {
@@ -593,7 +593,7 @@ def dump_autoinstall_yaml(cfg: dict[str, Any]) -> str:
     apt_pkgs = sorted(set(cfg.get("apt_packages", [])))
 
     lines = [
-        "# SOVR Node OS 1.1 — Perfil de instalación automática (YAML v1)",
+        "# SOVR Node OS 1.2 — Perfil de instalación automática (YAML v1)",
         "version: 1",
         f"locale: {_yaml_quote(str(cfg.get('locale', 'es_ES.UTF-8')))}",
         f"keymap: {_yaml_quote(str(cfg.get('keymap', 'es')))}",
@@ -636,6 +636,7 @@ def dump_autoinstall_yaml(cfg: dict[str, Any]) -> str:
     lines.extend([
         "hardware:",
         f"  install_vbox_guest: {'true' if cfg.get('install_vbox_guest') else 'false'}",
+        f"  install_vmware_guest: {'true' if cfg.get('install_vmware_guest') else 'false'}",
         f"  install_ui: {'true' if cfg.get('install_ui') else 'false'}",
         "modules: [" + ", ".join(_yaml_quote(m) for m in sorted(set(modules))) + "]"
         if modules
@@ -652,6 +653,7 @@ def normalize_autoinstall_cfg(
     available_disks: list[dict[str, str]],
     is_vbox: bool,
     default_iface: str = "enp0s3",
+    is_vmware: bool = False,
 ) -> dict[str, Any]:
     """Valida un diccionario YAML autoinstall y produce una configuración lista para apply."""
     if not isinstance(data, dict):
@@ -740,6 +742,11 @@ def normalize_autoinstall_cfg(
         install_vbox_guest = is_vbox
     else:
         install_vbox_guest = bool(raw_vb)
+    raw_vm = hw.get("install_vmware_guest", data.get("install_vmware_guest", "auto"))
+    if isinstance(raw_vm, str) and raw_vm.strip().lower() == "auto":
+        install_vmware_guest = is_vmware
+    else:
+        install_vmware_guest = bool(raw_vm)
     install_ui = bool(hw.get("install_ui", data.get("install_ui", False)))
 
     extra_modules = list(data.get("modules", []) or [])
@@ -777,6 +784,7 @@ def normalize_autoinstall_cfg(
         "purpose": purpose,
         "catalog": catalog_ids,
         "install_vbox_guest": install_vbox_guest,
+        "install_vmware_guest": install_vmware_guest,
         "install_ui": install_ui,
         "extra_modules": [m for m in plan["modules"] if m != "ui"],
         "apt_packages": plan["apt_packages"],
@@ -918,15 +926,18 @@ identity:
 purpose: nas
 hardware:
   install_vbox_guest: auto
+  install_vmware_guest: auto
   install_ui: false
 """
     auto_norm = normalize_autoinstall_cfg(
         parse_yaml_text(auto_yaml, force_stdlib=True),
         available_disks=[{"path": "/dev/nvme0n1", "size": "256G", "model": "NVMe", "tran": "nvme"}],
         is_vbox=False,
+        is_vmware=True,
     )
     assert auto_norm["disks"] == ["/dev/nvme0n1"]
     assert auto_norm["install_vbox_guest"] is False
+    assert auto_norm["install_vmware_guest"] is True
     assert set(auto_norm["apt_packages"]) == {"nfs-kernel-server", "samba", "sanoid"}
     print("CATALOG_SELF_TEST_OK")
 

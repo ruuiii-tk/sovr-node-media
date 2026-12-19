@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SOVR Node OS 1.1 — Instalador TUI moderno (curses, propósitos, YAML y log en vivo)."""
+"""SOVR Node OS 1.2 — Instalador TUI moderno (curses, propósitos, YAML y log en vivo)."""
 
 from __future__ import annotations
 
@@ -84,6 +84,27 @@ def detect_virtualbox(dmi: dict[str, str] | None = None, virt_hint: str | None =
             virt_hint = ""
     if virt_hint == "oracle":
         return True, "Oracle VirtualBox"
+
+    label = " / ".join(p for p in (dmi.get("sys_vendor", ""), dmi.get("product_name", "")) if p)
+    return False, label or "Hardware estándar"
+
+
+def detect_vmware(dmi: dict[str, str] | None = None, virt_hint: str | None = None) -> tuple[bool, str]:
+    """Detecta si el equipo se ejecuta dentro de VMware Fusion / Workstation / ESXi."""
+    dmi = dmi if dmi is not None else detect_dmi_info()
+    combined = " ".join([dmi.get("sys_vendor", ""), dmi.get("product_name", ""), dmi.get("board_name", "")]).lower()
+    if "vmware" in combined:
+        label = " / ".join(p for p in (dmi.get("sys_vendor", ""), dmi.get("product_name", "")) if p)
+        return True, label or "VMware Virtual Platform"
+
+    if virt_hint is None:
+        try:
+            res = subprocess.run(["systemd-detect-virt"], capture_output=True, text=True, timeout=2)
+            virt_hint = res.stdout.strip().lower()
+        except (OSError, subprocess.SubprocessError):
+            virt_hint = ""
+    if virt_hint == "vmware":
+        return True, "VMware Virtual Platform"
 
     label = " / ".join(p for p in (dmi.get("sys_vendor", ""), dmi.get("product_name", "")) if p)
     return False, label or "Hardware estándar"
@@ -360,7 +381,9 @@ class InstallerApp:
     def __init__(self, stdscr: curses.window, apply_cmd: str) -> None:
         self.stdscr = stdscr
         self.apply_cmd = apply_cmd
-        self.is_vbox, self.hw_badge = detect_virtualbox()
+        self.is_vbox, vbox_badge = detect_virtualbox()
+        self.is_vmware, vmw_badge = detect_vmware()
+        self.hw_badge = vmw_badge if self.is_vmware else vbox_badge
         self.net_iface, self.net_cur_cidr, self.net_cur_gw = detect_active_network()
         self.disks = list_target_disks()
 
@@ -391,6 +414,7 @@ class InstallerApp:
             "nft_ports": [],
             "enable_services": [],
             "install_vbox_guest": self.is_vbox,
+            "install_vmware_guest": self.is_vmware,
             "install_ui": False,
         }
 
@@ -483,7 +507,7 @@ class InstallerApp:
             top, left, _, width = draw_chrome(self.stdscr, 0, self.hw_badge, "[←/→/Tab] Elegir botón   [Enter] Confirmar   [Q] Salir")
             y = self.draw_section_title(
                 top, left, width,
-                "Bienvenido a SOVR Node OS 1.1",
+                "Bienvenido a SOVR Node OS 1.2",
                 "Servidor soberano bare metal · Debian 13 (trixie) + OpenZFS A/B",
             )
             bullets = [
@@ -979,11 +1003,17 @@ class InstallerApp:
                     f"Perfil activo: {sovr_catalog.get_purpose(self.cfg['purpose'])['short']}",
                 )
                 vb_mark = "[x]" if self.cfg["install_vbox_guest"] else "[ ]"
+                vm_mark = "[x]" if self.cfg["install_vmware_guest"] else "[ ]"
                 ui_mark = "[x]" if self.cfg["install_ui"] else "[ ]"
                 vb_note = (
                     f"Detectado {self.hw_badge} (recomendado; requiere red o CD)"
                     if self.is_vbox
                     else f"Hardware '{self.hw_badge}': no necesario en bare metal"
+                )
+                vm_note = (
+                    f"Detectado {self.hw_badge} (open-vm-tools; recomendado)"
+                    if self.is_vmware
+                    else "Opcional para VMware Fusion / Workstation / ESXi"
                 )
                 safe_add(
                     self.stdscr, y, left,
@@ -993,36 +1023,45 @@ class InstallerApp:
                 safe_add(self.stdscr, y + 1, left + 6, vb_note[: width - 8], curses.color_pair(Colors.OK if self.is_vbox else Colors.SIDEBAR_PEND) | curses.A_DIM)
 
                 safe_add(
-                    self.stdscr, y + 3, left,
-                    f"{'▶ ' if row == 1 else '  '}{ui_mark} Instalar módulo gráfico local 'sovr ui' (cage + WebKitGTK 6.0)",
-                    curses.color_pair(Colors.SELECTED if row == 1 else (Colors.OK if self.cfg["install_ui"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
+                    self.stdscr, y + 2, left,
+                    f"{'▶ ' if row == 1 else '  '}{vm_mark} Instalar VMware Tools (open-vm-tools)",
+                    curses.color_pair(Colors.SELECTED if row == 1 else (Colors.OK if self.cfg["install_vmware_guest"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
                 )
-                safe_add(self.stdscr, y + 4, left + 6, "Opcional; visor Wayland ligero (~150 MiB RAM), instalable luego con 'sovr modules install ui'", curses.A_DIM)
+                safe_add(self.stdscr, y + 3, left + 6, vm_note[: width - 8], curses.color_pair(Colors.OK if self.is_vmware else Colors.SIDEBAR_PEND) | curses.A_DIM)
 
-                y_prev = y + 6
+                safe_add(
+                    self.stdscr, y + 4, left,
+                    f"{'▶ ' if row == 2 else '  '}{ui_mark} Instalar módulo gráfico local 'sovr ui' (cage + WebKitGTK 6.0)",
+                    curses.color_pair(Colors.SELECTED if row == 2 else (Colors.OK if self.cfg["install_ui"] else Colors.SIDEBAR_PEND)) | curses.A_BOLD,
+                )
+                safe_add(self.stdscr, y + 5, left + 6, "Opcional; visor Wayland ligero (~150 MiB RAM), instalable luego con 'sovr modules install ui'", curses.A_DIM)
+
+                y_prev = y + 7
                 safe_add(self.stdscr, y_prev, left, "Vista previa de despliegue online:", curses.color_pair(Colors.ACCENT) | curses.A_BOLD)
                 safe_add(self.stdscr, y_prev + 1, left + 2, f"• Paquetes APT : {', '.join(plan['apt_packages']) or 'ninguno (100 % offline)'}"[: width - 4], curses.A_DIM)
                 safe_add(self.stdscr, y_prev + 2, left + 2, f"• Puertos red  : {', '.join(plan['nft_ports']) or 'solo base (22, 9090, 5353)'}"[: width - 4], curses.A_DIM)
 
-                safe_add(self.stdscr, y_prev + 4, left, " [ Continuar ] ", curses.color_pair(Colors.SELECTED if row == 2 else Colors.ACCENT) | curses.A_BOLD)
+                safe_add(self.stdscr, y_prev + 4, left, " [ Continuar ] ", curses.color_pair(Colors.SELECTED if row == 3 else Colors.ACCENT) | curses.A_BOLD)
                 self.stdscr.refresh()
 
                 ch = self.stdscr.getch()
                 if ch in (curses.KEY_UP, ord("k")):
-                    row = (row - 1) % 3
+                    row = (row - 1) % 4
                 elif ch in (curses.KEY_DOWN, ord("j"), 9):
-                    row = (row + 1) % 3
+                    row = (row + 1) % 4
                 elif ch == ord(" "):
                     if row == 0:
                         self.cfg["install_vbox_guest"] = not self.cfg["install_vbox_guest"]
                     elif row == 1:
+                        self.cfg["install_vmware_guest"] = not self.cfg["install_vmware_guest"]
+                    elif row == 2:
                         self.cfg["install_ui"] = not self.cfg["install_ui"]
                         if self.cfg["install_ui"] and "ui_local" not in self.cfg["catalog"]:
                             self.cfg["catalog"].append("ui_local")
                         elif not self.cfg["install_ui"] and "ui_local" in self.cfg["catalog"]:
                             self.cfg["catalog"].remove("ui_local")
                 elif ch in (10, 13, curses.KEY_ENTER):
-                    if row < 2:
+                    if row < 3:
                         row += 1
                     else:
                         self.sync_install_plan()
@@ -1169,7 +1208,7 @@ class InstallerApp:
                 ("Propósito", f"{p_short}  ·  módulos: {', '.join(plan['modules']) or 'base'}"),
                 ("Paquetes online", pkgs_str[: max(20, width - 22)]),
                 ("Puertos firewall", ports_str),
-                ("VirtualBox GA / UI", f"GA: {'Sí' if self.cfg['install_vbox_guest'] else 'No'}  ·  sovr ui: {'Sí' if self.cfg['install_ui'] else 'No'}"),
+                ("Guest / UI", f"VBox: {'Sí' if self.cfg['install_vbox_guest'] else 'No'} · VMware: {'Sí' if self.cfg['install_vmware_guest'] else 'No'} · UI: {'Sí' if self.cfg['install_ui'] else 'No'}"),
             ]
             for k, v in rows:
                 safe_add(self.stdscr, y, left, f"{k:<18}:", curses.A_DIM)
@@ -1261,7 +1300,7 @@ class InstallerApp:
                 display_pct = target_pct
 
             top, left, _, width = draw_chrome(self.stdscr, 8, self.hw_badge, "Instalación en curso — no apagues ni desconectes el equipo")
-            y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.1", status_txt)
+            y = self.draw_section_title(top, left, width, "Desplegando SOVR Node OS 1.2", status_txt)
 
             bar_w = max(24, width - 10)
             filled = int(bar_w * max(0, min(100, display_pct)) / 100)
@@ -1374,6 +1413,11 @@ def run_self_test() -> None:
 
     vb_no, _ = detect_virtualbox({"sys_vendor": "SOVR Systems", "product_name": "SOVR Node Generic", "board_name": "X86_64_MAINBOARD"}, "none")
     assert not vb_no
+
+    vmw_yes, vmw_lbl = detect_vmware({"sys_vendor": "VMware, Inc.", "product_name": "VMware20,1", "board_name": "440BX"}, "")
+    assert vmw_yes and "VMware" in vmw_lbl
+    vmw_no, _ = detect_vmware({"sys_vendor": "SOVR Systems", "product_name": "SOVR Node Generic", "board_name": "X86_64_MAINBOARD"}, "none")
+    assert not vmw_no
 
     sample_lsblk = "\n".join([
         "/dev/sda|32G|VBOX HARDDISK|sata|disk",
